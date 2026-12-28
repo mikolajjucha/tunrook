@@ -2,6 +2,15 @@
 
 [Back to Tunrook](../README.md) · [IPsec](#ipsec) · [OpenVPN](#openvpn) · [WireGuard](#wireguard) · [OpenConnect](#openconnect) · [System VPN](#system-vpn)
 
+## Daily use in 0.4.0
+
+- In Finder, use **Open With → Tunrook** for trusted OpenVPN `.ovpn` or WireGuard `.conf` files. Double-click if Tunrook is the selected app. This imports a copy without connecting or changing the original file.
+- While disconnected, click **Edit** to rename a profile or change its settings. WireGuard and OpenVPN show supported fields already present in the profile. Reimport to replace key files or certificates. Leave the IPsec pre-shared key blank to keep it. Changed imported profiles and changed gateway endpoints require a fresh sign-in.
+- Click **☆** to pin a profile. Favorites and the last successful connection appear first in the window and menu bar.
+- The active row shows elapsed time. Where the engine identifies the tunnel, it also shows the VPN address and received/sent bytes. Counters reflect the tunnel interface or current IPsec security association and can reset on rekey.
+- In **⚙**, enable launch at login, hide the Dock icon, or opt into connection notifications. Notifications omit profile names and addresses. Use the menu bar icon to reopen the window.
+- **Reconnect after wake** restarts a previously connected Tunrook tunnel once after wake. It can prompt for credentials, MFA or administrator approval. **Cancel** stops a pending retry. System VPN connections remain managed by macOS.
+
 ## Saved sign-ins
 
 <img src="images/signin.png" width="370" alt="OpenVPN sign-in with Remember in Keychain unchecked">

@@ -6,6 +6,8 @@ static NSColor *tint(void) { return [NSColor colorWithSRGBRed:0.56 green:0.83 bl
 
 @interface ProfileEditor : NSView <NSTextFieldDelegate>
 @property(nonatomic) BOOL fortinet;
+@property(nonatomic) BOOL updating;
+@property(nonatomic) BOOL imported;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSControl *> *fields;
 @property(nonatomic, strong) NSMutableArray<NSView *> *sections;
 @property(nonatomic, strong) NSSegmentedControl *tabs;
@@ -285,7 +287,11 @@ static NSMutableData *request;
         : self.fields[@"host"]
             ? @[ @"name", @"host", @"port" ]
             : @[ @"name", @"Address", @"PrivateKey", @"Endpoint", @"PublicKey", @"AllowedIPs" ];
+    if (self.imported)
+        keys = @[ @"name" ];
     for (NSString *key in keys) {
+        if (self.updating && [key isEqual:@"psk"])
+            continue;
         NSControl *field = self.fields[key];
         if (self.tabs && !self.fields[@"psk"] && self.tabs.selectedSegment == 0 &&
             ![field isDescendantOf:self.sections[0]])
@@ -340,17 +346,21 @@ static NSMutableData *request;
 }
 @end
 
-void show_editor(int kind) {
+static void display_editor(int kind, NSDictionary *values) {
+    NSArray *rows = values[@"rows"];
     request = nil;
     editor = [[ProfileEditor alloc] initWithFrame:NSMakeRect(0, 0, 358,
-                                                             kind == 3   ? 174
+                                                             rows        ? 120 + 54 * rows.count
+                                                             : kind == 3 ? 174
                                                              : kind == 2 ? 208
                                                              : kind == 0 ? 316
                                                                          : 338)];
     editor.fields = [NSMutableDictionary dictionary];
     editor.sections = [NSMutableArray array];
     editor.fortinet = kind == 3;
-    if (kind < 2 || kind == 4) {
+    editor.updating = values != nil;
+    editor.imported = rows != nil;
+    if (!rows && (kind < 2 || kind == 4)) {
         NSArray *labels = kind == 4   ? @[ @"Connection", @"Advanced" ]
                           : kind == 0 ? @[ @"This Mac", @"Peer", @"Advanced" ]
                                       : @[ @"Server", @"Identity", @"DNS" ];
@@ -364,7 +374,16 @@ void show_editor(int kind) {
         editor.tabs.segmentDistribution = NSSegmentDistributionFill;
         [editor addSubview:editor.tabs];
     }
-    if (kind == 4)
+    if (rows) {
+        [editor beginSection];
+        [editor field:@"Connection name" key:@"name" hint:@"Work"];
+        for (NSArray *row in rows) {
+            [editor field:row[1] key:row[0] hint:@"Enter a value"];
+            editor.fields[row[0]].stringValue = row[2];
+        }
+        [editor
+            note:@"Keys and certificates stay in Keychain. Changes may require signing in again."];
+    } else if (kind == 4)
         [editor ipsec];
     else if (kind == 0)
         [editor wireguard];
@@ -372,9 +391,24 @@ void show_editor(int kind) {
         [editor openvpn];
     else
         [editor gateway];
+    for (NSString *key in values) {
+        NSControl *control = editor.fields[key];
+        if (!control)
+            continue;
+        if ([control isKindOfClass:NSPopUpButton.class]) {
+            [(NSPopUpButton *)control selectItemWithTag:[values[key] integerValue]];
+            [editor protocolChanged:(NSPopUpButton *)control];
+        } else
+            control.stringValue = values[key];
+    }
+    if (values && editor.fields[@"psk"]) {
+        NSTextField *secret = (NSTextField *)editor.fields[@"psk"];
+        secret.placeholderString = @"Leave blank to keep existing key";
+    }
+    NSString *title =
+        @[ @"WireGuard", @"OpenVPN", @"Work VPN", @"FortiGate · SSL VPN", @"IPsec · IKEv2" ][kind];
     present_editor(
-        @[ @"WireGuard", @"OpenVPN", @"Work VPN", @"FortiGate · SSL VPN", @"IPsec · IKEv2" ][kind],
-        editor, editor.first,
+        values ? [@"Edit " stringByAppendingString:title] : title, editor, editor.first,
         ^BOOL {
           return [editor submit];
         },
@@ -384,6 +418,14 @@ void show_editor(int kind) {
     [editor updateAction];
 }
 
+void show_editor(int kind) { display_editor(kind, nil); }
+void show_existing(int kind, const void *input, size_t length) {
+    NSDictionary *data = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:input
+                                                                                length:length]
+                                                         options:0
+                                                           error:nil];
+    display_editor(kind, data);
+}
 const void *editor_input(size_t *size) {
     *size = request.length;
     return editor ? request.bytes : (const void *)"";

@@ -4,6 +4,7 @@ fn main() {
     for name in [
         "src/service.h",
         "src/service.m",
+        "src/desktop.m",
         "src/form.m",
         "src/editor.m",
         "src/dns.m",
@@ -31,6 +32,7 @@ fn main() {
     cc::Build::new()
         .files([
             "src/service.m",
+            "src/desktop.m",
             "src/dns.m",
             "src/menu.m",
             "src/login.m",
@@ -46,6 +48,7 @@ fn main() {
     println!("cargo:rustc-link-lib=framework=AppKit");
     println!("cargo:rustc-link-lib=framework=Security");
     println!("cargo:rustc-link-lib=framework=ServiceManagement");
+    println!("cargo:rustc-link-lib=framework=UserNotifications");
     println!("cargo:rustc-link-lib=framework=SystemConfiguration");
     println!("cargo:rustc-link-lib=framework=WebKit");
     println!("cargo:rustc-link-arg-bin=tunrook={lib}/lib/libopenconnect.dylib");

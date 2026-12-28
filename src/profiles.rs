@@ -22,6 +22,13 @@ unsafe extern "C" {
     fn profile_add(kind: Kind, account: *const c_char, bytes: *const u8, len: usize) -> i32;
     fn profile_read(kind: Kind, account: *const c_char, callback: Receive, ctx: *mut c_void)
     -> i32;
+    fn profile_replace(
+        kind: Kind,
+        previous: *const c_char,
+        account: *const c_char,
+        bytes: *const u8,
+        len: usize,
+    ) -> i32;
     fn profile_remove(kind: Kind, account: *const c_char) -> i32;
 }
 
@@ -94,6 +101,22 @@ impl Kind {
         let account = CString::new(name).map_err(|_| "Invalid file name.")?;
         check(unsafe { profile_add(self, account.as_ptr(), config.as_ptr(), config.len()) })?;
         Ok(name.into())
+    }
+    pub fn replace(self, previous: &str, name: &str, config: &str) -> Result<(), String> {
+        if name.is_empty() || name.len() > 180 || name.chars().any(|c| c.is_control()) {
+            return Err("Invalid profile name.".into());
+        }
+        let old = CString::new(previous).map_err(|_| "Invalid profile name.")?;
+        let new = CString::new(name).map_err(|_| "Invalid profile name.")?;
+        check(unsafe {
+            profile_replace(
+                self,
+                old.as_ptr(),
+                new.as_ptr(),
+                config.as_ptr(),
+                config.len(),
+            )
+        })
     }
     pub fn remove(self, name: &str) -> Result<(), String> {
         let account = CString::new(name).map_err(|_| "Invalid profile name.")?;

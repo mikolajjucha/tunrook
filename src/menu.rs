@@ -119,6 +119,26 @@ impl Dashboard {
                 });
             }
         };
+        let ranked = self
+            .targets()
+            .into_iter()
+            .filter(|t| self.desktop.rank(t) != 0)
+            .map(|t| {
+                let name = match &t {
+                    Target::Imported(k, n) => format!(
+                        "{n} · {}",
+                        match k {
+                            Kind::Ipsec => "IPsec",
+                            Kind::WireGuard => "WireGuard",
+                            Kind::OpenVpn => "OpenVPN",
+                        }
+                    ),
+                    Target::OpenConnect(g) => format!("{} · {}", g.display_name(), g.label()),
+                };
+                (name, t)
+            })
+            .collect();
+        add("Favorites & recent", ranked);
         for (section, kind, names) in [
             ("WireGuard", Kind::WireGuard, &self.wg),
             ("OpenVPN", Kind::OpenVpn, &self.ovpn),
@@ -129,6 +149,7 @@ impl Dashboard {
                 names
                     .iter()
                     .map(|n| (n.clone(), Target::Imported(kind, n.clone())))
+                    .filter(|(_, t)| self.desktop.rank(t) == 0)
                     .collect(),
             );
         }
@@ -136,6 +157,7 @@ impl Dashboard {
             "OpenConnect",
             self.gateways
                 .iter()
+                .filter(|g| self.desktop.rank(&Target::OpenConnect((*g).clone())) == 0)
                 .map(|g| {
                     (
                         format!("{} · {}", g.display_name(), g.label()),

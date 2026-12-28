@@ -1,0 +1,473 @@
+use crate::{Dashboard, Kind, Target, menu, openvpn};
+use gpui::Context;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+    ffi::{CStr, CString, c_char, c_void},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+thread_local! {static FILES:RefCell<VecDeque<String>>=const{RefCell::new(VecDeque::new())};}
+pub fn enqueue(urls: Vec<String>) {
+    FILES.with_borrow_mut(|q| q.extend(urls));
+}
+fn file(url: &str) -> Result<PathBuf, String> {
+    let url = url::Url::parse(url).map_err(|_| "Invalid file URL.")?;
+    let path = url.to_file_path().map_err(|_| "Choose a local VPN file.")?;
+    Kind::from_path(&path)?;
+    Ok(path)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sample {
+    Device(String),
+    Address(std::net::IpAddr),
+    SecurityAssociation(Option<std::net::IpAddr>, u64, u64),
+}
+pub fn receive(
+    stream: &mut std::os::unix::net::UnixStream,
+    report: &std::sync::mpsc::Sender<Sample>,
+) -> std::io::Result<()> {
+    use std::io::{ErrorKind::InvalidData, Read};
+    let mut size = [0];
+    stream.read_exact(&mut size)?;
+    let mut buffer = [0; 96];
+    let bytes = buffer.get_mut(..size[0] as usize).ok_or(InvalidData)?;
+    stream.read_exact(bytes)?;
+    let value = std::str::from_utf8(bytes).map_err(|_| InvalidData)?;
+    let sample = match value
+        .split_ascii_whitespace()
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [dev]
+            if dev
+                .strip_prefix("utun")
+                .is_some_and(|s| s.parse::<u32>().is_ok()) =>
+        {
+            Sample::Device(dev.to_string())
+        }
+        [ip] => Sample::Address(ip.parse().map_err(|_| InvalidData)?),
+        [ip, rx, tx] => Sample::SecurityAssociation(
+            if *ip == "-" {
+                None
+            } else {
+                Some(ip.parse().map_err(|_| InvalidData)?)
+            },
+            rx.parse().map_err(|_| InvalidData)?,
+            tx.parse().map_err(|_| InvalidData)?,
+        ),
+        _ => return Err(InvalidData.into()),
+    };
+    let _ = report.send(sample);
+    Ok(())
+}
+
+type Receive = extern "C" fn(*mut c_void, *const c_char, *const c_char, u32, u32);
+unsafe extern "C" {
+    fn desktop_install();
+    fn desktop_power() -> u32;
+    fn desktop_settings() -> u32;
+    fn desktop_change(bit: u32, on: i32) -> i32;
+    fn desktop_notice(event: i32);
+    fn desktop_rank(key: *const c_char, update: i32) -> i32;
+    fn tunnel_interfaces(ctx: *mut c_void, cb: Receive) -> i32;
+}
+
+impl Target {
+    fn id(&self) -> String {
+        match self {
+            Self::Imported(k, n) => format!("{}:{n}", *k as i32),
+            Self::OpenConnect(g) => g.login_id(),
+        }
+    }
+}
+#[derive(Default)]
+pub struct Desktop {
+    pub settings: u32,
+    ranks: HashMap<String, i32>,
+    stats: Option<Stats>,
+    pub detail: Option<String>,
+    resume: Option<Target>,
+    due: Option<Instant>,
+}
+impl Desktop {
+    pub fn init(&mut self) {
+        unsafe {
+            desktop_install();
+            self.settings = desktop_settings();
+        }
+    }
+    pub fn rank(&self, target: &Target) -> i32 {
+        self.ranks.get(&target.id()).copied().unwrap_or_default()
+    }
+    pub fn update(&mut self, target: &Target, action: i32) {
+        if action == 2 {
+            for value in self.ranks.values_mut() {
+                *value &= !1;
+            }
+        }
+        let id = target.id();
+        if let Ok(key) = CString::new(id.as_str()) {
+            let rank = unsafe { desktop_rank(key.as_ptr(), action) };
+            self.ranks.insert(id, rank);
+        }
+    }
+    pub fn cancel(&mut self) {
+        self.resume = None;
+        self.due = None;
+    }
+    pub fn sample(&mut self, sample: Sample) {
+        if let Some(stats) = self.stats.as_mut() {
+            if stats.source.as_ref() != Some(&sample) {
+                stats.link = None;
+                stats.last = (0, 0);
+            }
+            stats.source = Some(sample);
+        }
+    }
+    pub fn starting(&mut self) {
+        self.cancel();
+        self.stats = Some(Stats::new(snapshot()));
+    }
+    pub fn finished(&mut self, failed: bool) {
+        if failed && self.due.is_some() {
+            self.cancel();
+        }
+        if self.stats.take().is_some_and(|s| s.confirmed) && self.resume.is_none() {
+            unsafe { desktop_notice(if failed { 2 } else { 0 }) };
+        }
+        self.detail = None;
+    }
+    pub fn observed(&mut self, status: &str, target: Target) {
+        let Some(stats) = self.stats.as_mut() else {
+            return;
+        };
+        let connected = matches!(
+            status,
+            "Connected" | openvpn::CONNECTED_DNS | openvpn::SPLIT_DNS | "Recent handshake"
+        );
+        stats.visible = connected || status == "Interface up · no recent handshake";
+        if stats.visible {
+            stats.started.get_or_insert_with(Instant::now);
+        } else {
+            self.detail = None;
+        }
+        if connected && !stats.confirmed {
+            stats.confirmed = true;
+            self.update(&target, 2);
+            unsafe { desktop_notice(1) }
+        }
+    }
+    fn power_event(&mut self, flags: u32, active: Option<Target>, now: Instant) -> bool {
+        if self.settings & 2 == 0 {
+            return false;
+        }
+        if flags & 1 != 0
+            && self
+                .stats
+                .as_ref()
+                .is_some_and(|s| s.confirmed && s.visible)
+        {
+            self.resume = active;
+            self.due = None;
+        }
+        // Keep the tunnel up until wake. A cancelled sleep must not disconnect it.
+        if flags & 2 != 0 && self.resume.is_some() && self.due.is_none() {
+            self.due = Some(now + Duration::from_secs(3));
+            return true;
+        }
+        false
+    }
+    fn ready(&self) -> bool {
+        self.stats.as_ref().is_some_and(|s| s.visible)
+    }
+    pub fn refresh(&mut self) {
+        self.settings = unsafe { desktop_settings() };
+        if let Some(stats) = self.stats.as_mut()
+            && stats.visible
+            && let Some(start) = stats.started
+        {
+            self.detail = Some(stats.display(start.elapsed().as_secs(), snapshot()));
+        }
+    }
+    pub fn change(&mut self, bit: u32) -> bool {
+        let ok = unsafe { desktop_change(bit, (self.settings & bit == 0).into()) != 0 };
+        self.settings = unsafe { desktop_settings() };
+        if self.settings & 2 == 0 {
+            self.cancel();
+        }
+        ok
+    }
+}
+impl Dashboard {
+    pub fn targets(&self) -> Vec<Target> {
+        let mut list = Vec::new();
+        for (kind, names) in [
+            (Kind::WireGuard, &self.wg),
+            (Kind::OpenVpn, &self.ovpn),
+            (Kind::Ipsec, &self.ipsec),
+        ] {
+            list.extend(names.iter().map(|n| Target::Imported(kind, n.clone())));
+        }
+        list.extend(self.gateways.iter().cloned().map(Target::OpenConnect));
+        list.sort_by_key(|t| std::cmp::Reverse(self.desktop.rank(t)));
+        list
+    }
+    pub fn desktop_tick(&mut self, tick: u32, cx: &mut Context<Self>) {
+        let power = unsafe { desktop_power() };
+        if power != 0 {
+            let active = self
+                .session
+                .as_ref()
+                .filter(|s| s.status != "Stopping…")
+                .map(|s| s.gateway.clone());
+            if self.desktop.power_event(power, active, Instant::now())
+                && let Some(session) = self.session.as_mut()
+            {
+                menu::cancel_prompt();
+                if let Err(e) = session.stop() {
+                    self.desktop.cancel();
+                    self.error = Some(e.to_string());
+                }
+                cx.notify();
+            }
+        }
+        if tick.is_multiple_of(4) && (self.show_system || self.desktop.ready()) {
+            self.desktop.refresh();
+            cx.notify();
+        }
+        if !self.editing && self.session.is_none() {
+            if self.desktop.due.is_some_and(|d| Instant::now() >= d)
+                && let Some(target) = self.desktop.resume.take()
+            {
+                self.desktop.cancel();
+                if self.targets().contains(&target) {
+                    self.toggle(target, cx);
+                }
+            } else if let Some(url) = FILES.with_borrow_mut(|q| q.pop_front()) {
+                menu::show();
+                match file(&url) {
+                    Ok(path) => self.import(Some(path), cx),
+                    Err(e) => {
+                        self.error = Some(e);
+                        cx.notify();
+                    }
+                }
+            }
+        }
+    }
+    pub fn waiting(&self) -> bool {
+        self.desktop.due.is_some() && self.session.is_none()
+    }
+}
+
+#[derive(Default, Clone)]
+struct Network {
+    ip: String,
+    rx: u32,
+    tx: u32,
+}
+type Interfaces = HashMap<String, Network>;
+fn snapshot() -> Option<Interfaces> {
+    extern "C" fn collect(
+        ctx: *mut c_void,
+        name: *const c_char,
+        ip: *const c_char,
+        rx: u32,
+        tx: u32,
+    ) {
+        let (map, name, ip) = unsafe {
+            (
+                &mut *ctx.cast::<Interfaces>(),
+                CStr::from_ptr(name).to_string_lossy(),
+                CStr::from_ptr(ip).to_string_lossy(),
+            )
+        };
+        let row = map.entry(name.into_owned()).or_default();
+        if ip.is_empty() {
+            row.rx = rx;
+            row.tx = tx;
+        } else if row.ip.is_empty() || ip.contains('.') {
+            row.ip = ip.into_owned();
+        }
+    }
+    let mut result = Interfaces::new();
+    (unsafe { tunnel_interfaces(std::ptr::from_mut(&mut result).cast(), collect) } != 0)
+        .then_some(result)
+}
+struct Stats {
+    source: Option<Sample>,
+    before: Option<Interfaces>,
+    started: Option<Instant>,
+    confirmed: bool,
+    visible: bool,
+    link: Option<String>,
+    last: (u32, u32),
+    total: (u64, u64),
+}
+fn amount(n: u64) -> String {
+    let mut v = n as f64;
+    for unit in ["B", "KB", "MB", "GB"] {
+        if v < 1000. || unit == "GB" {
+            return if unit == "B" {
+                format!("{n} B")
+            } else {
+                format!("{v:.1} {unit}")
+            };
+        }
+        v /= 1000.;
+    }
+    unreachable!()
+}
+impl Stats {
+    fn new(before: Option<Interfaces>) -> Self {
+        Self {
+            before,
+            source: None,
+            started: None,
+            confirmed: false,
+            visible: false,
+            link: None,
+            last: (0, 0),
+            total: (0, 0),
+        }
+    }
+    fn display(&mut self, seconds: u64, current: Option<Interfaces>) -> String {
+        let clock = format!(
+            "{:02}:{:02}:{:02}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        );
+        if let Some(Sample::SecurityAssociation(ip, rx, tx)) = &self.source {
+            return summary(
+                clock,
+                ip.map_or_else(String::new, |v| v.to_string()),
+                *rx,
+                *tx,
+            );
+        }
+        let (Some(before), Some(current)) = (&self.before, current) else {
+            return clock;
+        };
+        let mut candidates = current.iter().filter(|(name, row)| {
+            if before.contains_key(*name) {
+                return false;
+            }
+            match &self.source {
+                Some(Sample::Device(device)) => device == *name,
+                Some(Sample::Address(ip)) => row.ip == ip.to_string(),
+                _ => false,
+            }
+        });
+        let Some((name, row)) = candidates.next() else {
+            return clock;
+        };
+        if candidates.next().is_some() {
+            return clock;
+        }
+        if self.link.as_ref() != Some(name) {
+            self.link = Some(name.clone());
+            self.last = (0, 0);
+        }
+        self.total.0 += row.rx.wrapping_sub(self.last.0) as u64;
+        self.total.1 += row.tx.wrapping_sub(self.last.1) as u64;
+        self.last = (row.rx, row.tx);
+        summary(clock, row.ip.clone(), self.total.0, self.total.1)
+    }
+}
+fn summary(clock: String, address: String, rx: u64, tx: u64) -> String {
+    let ip = if address.is_empty() {
+        String::new()
+    } else {
+        format!(" · {address}")
+    };
+    format!("{clock}{ip}   ↓ {}   ↑ {}", amount(rx), amount(tx))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn wake_only_once_for_confirmed_session() {
+        let mut d = Desktop::default();
+        let now = Instant::now();
+        let profile = Some(Target::Imported(Kind::WireGuard, "test".into()));
+        let mut stats = Stats::new(None);
+        stats.visible = true;
+        d.stats = Some(stats);
+        assert!(!d.power_event(3, profile.clone(), now));
+        d.settings = 2;
+        assert!(!d.power_event(3, profile.clone(), now));
+        d.stats.as_mut().unwrap().confirmed = true;
+        assert!(!d.power_event(1, profile.clone(), now));
+        d.cancel();
+        assert!(!d.power_event(2, profile.clone(), now));
+        assert!(d.power_event(3, profile.clone(), now));
+        assert!(d.resume == profile);
+        assert_eq!(d.due, Some(now + Duration::from_secs(3)));
+        assert!(!d.power_event(2, profile, now));
+    }
+    #[test]
+    fn read_typed_samples_and_reject_invalid_frames() {
+        use std::{io::Write, os::unix::net::UnixStream, sync::mpsc};
+        let (mut client, mut helper) = UnixStream::pair().unwrap();
+        let (tx, rx) = mpsc::channel();
+        helper
+            .write_all(b"\x06utun42\x0810.1.2.3\x07- 11 22\xff")
+            .unwrap();
+        for _ in 0..3 {
+            receive(&mut client, &tx).unwrap();
+        }
+        assert_eq!(rx.recv().unwrap(), Sample::Device("utun42".into()));
+        assert_eq!(
+            rx.recv().unwrap(),
+            Sample::Address("10.1.2.3".parse().unwrap())
+        );
+        assert_eq!(
+            rx.recv().unwrap(),
+            Sample::SecurityAssociation(None, 11, 22)
+        );
+        assert!(receive(&mut client, &tx).is_err());
+    }
+    #[test]
+    fn local_documents_only() {
+        assert_eq!(
+            file("file:///tmp/Office%20VPN.ovpn").unwrap(),
+            PathBuf::from("/tmp/Office VPN.ovpn")
+        );
+        assert!(file("file:///tmp/test.conf").is_ok());
+        assert!(file("https://example.org/a.conf").is_err());
+        assert!(file("file:///tmp/test.txt").is_err());
+    }
+    #[test]
+    fn count_only_a_unique_new_tunnel() {
+        let mut map = Interfaces::from([("utun0".into(), Network::default())]);
+        let mut stats = Stats::new(Some(map.clone()));
+        let mut ambiguous = Stats::new(Some(map.clone()));
+        stats.source = Some(Sample::Device("utun2".into()));
+        ambiguous.source = Some(Sample::Address("10.1.1.3".parse().unwrap()));
+        map.insert(
+            "utun2".into(),
+            Network {
+                rx: u32::MAX,
+                tx: 1200,
+                ip: "10.1.1.3".into(),
+            },
+        );
+        let line = stats.display(3661, Some(map.clone()));
+        assert!(line.contains("01:01:01 · 10.1.1.3") && line.contains("1.2 KB"));
+        map.get_mut("utun2").unwrap().rx = 4;
+        map.insert(
+            "utun3".into(),
+            Network {
+                ip: "10.1.1.3".into(),
+                ..Default::default()
+            },
+        );
+        stats.display(3662, Some(map.clone()));
+        assert_eq!(stats.total.0, u32::MAX as u64 + 5);
+        assert_eq!(ambiguous.display(2, Some(map)), "00:00:02");
+    }
+}

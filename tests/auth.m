@@ -85,6 +85,21 @@ static void check_editors(NSWindow *window) {
         assert(!editor && NSEqualSizes(original.size, window.frame.size));
         assert(editor_input(&length) && length == 0);
     }
+    display_editor(
+        1,
+        @{@"name" : @"Example",
+          @"rows" : @[ @[ @"line1", @"Server", @"demo.invalid 1194" ] ]});
+    assert(editor.window == window &&
+           [editor.fields[@"line1"].stringValue isEqual:@"demo.invalid 1194"]);
+    paste_fixture((NSTextField *)editor.fields[@"line1"], @"other.invalid 443");
+    assert([editor submit]);
+    size_t length = 0;
+    const void *bytes = editor_input(&length);
+    assert(bytes && length);
+    editor_reply(NULL);
+    display_editor(4, @{@"name" : @"Example", @"user" : @"demo", @"host" : @"demo.invalid"});
+    assert(!editor.fields[@"psk"].stringValue.length && [editor submit]);
+    editor_reply(NULL);
 }
 
 static void check_page(NSWindow *parent) {

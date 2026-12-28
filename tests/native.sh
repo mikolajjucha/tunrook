@@ -10,3 +10,5 @@ clang -fobjc-arc tests/dns.m -framework Foundation -framework SystemConfiguratio
 target/dns-test
 clang -fobjc-arc tests/menu.m src/login.m -framework AppKit -o target/menu-test
 target/menu-test
+clang -fobjc-arc -Wall -Wextra -Werror tests/desktop.m -framework AppKit -framework ServiceManagement -framework UserNotifications -o target/desktop-test
+target/desktop-test

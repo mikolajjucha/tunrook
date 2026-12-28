@@ -9,6 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
+#include <arpa/inet.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
 #include <limits.h>
@@ -74,7 +75,7 @@ int main(int argc, char **argv) {
         char dummy[64];
         if (!fgets(dummy, sizeof(dummy), stdin) || strcmp(dummy, "synthetic-cookie\n"))
             _exit(2);
-        dprintf(2, "Configured as test\n");
+        dprintf(2, "Configured as 10.1.2.3\n");
         sleep(8);
         _exit(3);
 #else
@@ -144,6 +145,18 @@ int main(int argc, char **argv) {
             used += len;
             buf[used] = 0;
             if (!connected && (strstr(buf, "Configured as ") || strstr(buf, "Connected as "))) {
+                const char *address = strstr(buf, "Configured as ");
+                address = address ? address + strlen("Configured as ")
+                                  : strstr(buf, "Connected as ") + strlen("Connected as ");
+                size_t count = strspn(address, "0123456789abcdefABCDEF.:");
+                if (count && count < INET6_ADDRSTRLEN && address[count]) {
+                    unsigned char ip[16];
+                    char frame[2 + INET6_ADDRSTRLEN] = {'T', (char)count};
+                    memcpy(frame + 2, address, count);
+                    if (inet_pton(AF_INET, frame + 2, ip) == 1 ||
+                        inet_pton(AF_INET6, frame + 2, ip) == 1)
+                        write(fd, frame, count + 2);
+                }
                 connected = 1;
                 write(fd, "C", 1);
             }

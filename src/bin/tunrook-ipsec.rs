@@ -256,6 +256,48 @@ fn installed(output: &[u8]) -> bool {
         .lines()
         .any(|line| line.trim_start().starts_with("tunrook: #") && line.contains(", INSTALLED,"))
 }
+// Only forward typed counters and a virtual address, never the SA log or peer identity.
+fn counters(output: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(output).ok()?;
+    let mut ip = None;
+    let mut rx = None;
+    let mut tx = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with("local ")
+            && let Some((_, suffix)) = line.rsplit_once(" [")
+        {
+            ip = suffix
+                .trim_end_matches(']')
+                .parse::<std::net::IpAddr>()
+                .ok();
+        }
+        let mut words = line.split_ascii_whitespace();
+        let Some(direction) = words.next() else {
+            continue;
+        };
+        if matches!(direction, "in" | "out") && line.contains(" bytes") {
+            let n = line
+                .split_once(" bytes")?
+                .0
+                .split_ascii_whitespace()
+                .next_back()?
+                .parse::<u64>()
+                .ok()?;
+            if direction == "in" {
+                rx = Some(n)
+            } else {
+                tx = Some(n)
+            }
+        }
+    }
+    Some(format!(
+        "{} {} {}",
+        ip.map_or_else(|| "-".into(), |v| v.to_string()),
+        rx?,
+        tx?
+    ))
+}
 fn manage(
     s: &mut UnixStream,
     daemon: &mut Daemon,
@@ -290,6 +332,9 @@ fn manage(
         let sas = ctl.run(s, &["--list-sas", "--child", "tunrook"], 5)?;
         if !installed(&sas) {
             return Err(if connected { b'L' } else { b'N' });
+        }
+        if let Some(value) = counters(&sas) {
+            channel::report(s, &value).map_err(|_| b'D')?;
         }
         if !connected {
             s.write_all(b"C").map_err(|_| b'D')?;
@@ -392,6 +437,12 @@ mod tests {
         p = example();
         p.remote = "%any".into();
         assert!(p.validate().is_err());
+    }
+    #[test]
+    fn report_only_sa_bytes_and_ip() {
+        let output=b" local 'demo' @ 192.0.2.1[4500] [10.0.0.8]\n  in  dead,  151 bytes, 2 packets\n  out cafe, 47 bytes, 1 packets";
+        assert_eq!(counters(output).as_deref(), Some("10.0.0.8 151 47"));
+        assert!(counters(b"unrecognized").is_none());
     }
     #[test]
     fn requires_installed_child() {

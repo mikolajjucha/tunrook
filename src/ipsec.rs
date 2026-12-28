@@ -20,7 +20,12 @@ unsafe extern "C" {
         entry: *mut std::ffi::c_void,
     ) -> i32;
 }
-pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -> io::Result<()> {
+pub fn connect(
+    name: String,
+    mut cancel: UnixStream,
+    tx: Sender<&'static str>,
+    report: Sender<crate::desktop::Sample>,
+) -> io::Result<()> {
     installation()
         .ok_or_else(|| io::Error::other("Install strongSwan with brew install strongswan."))?;
     let bytes = Kind::Ipsec.read(&name)?;
@@ -84,6 +89,7 @@ pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -
                 b'I' => {
                     let _ = tx.send("Negotiating IKEv2 and EAP…");
                 }
+                b'T' => crate::desktop::receive(&mut stream, &report)?,
                 b'C' => {
                     if stopped.is_none() {
                         entry.commit(&tx);

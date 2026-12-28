@@ -38,6 +38,7 @@ pub struct Session {
     pub status: &'static str,
     pub warning: Option<&'static str>,
     cancel: UnixStream,
+    pub samples: mpsc::Receiver<crate::desktop::Sample>,
     progress: mpsc::Receiver<&'static str>,
     worker: Option<thread::JoinHandle<io::Result<()>>>,
 }
@@ -46,20 +47,21 @@ impl Session {
     pub fn start(gateway: Target) -> io::Result<Self> {
         let (cancel, worker_cancel) = UnixStream::pair()?;
         let (tx, progress) = mpsc::channel();
+        let (report, samples) = mpsc::channel();
         let profile = gateway.clone();
         let worker =
             thread::Builder::new()
                 .name("vpn-login".into())
                 .spawn(move || match profile {
-                    Target::OpenConnect(g) => openconnect::connect(g, worker_cancel, tx),
+                    Target::OpenConnect(g) => openconnect::connect(g, worker_cancel, tx, report),
                     Target::Imported(Kind::Ipsec, name) => {
-                        crate::ipsec::connect(name, worker_cancel, tx)
+                        crate::ipsec::connect(name, worker_cancel, tx, report)
                     }
                     Target::Imported(Kind::OpenVpn, name) => {
-                        crate::openvpn::connect(name, worker_cancel, tx)
+                        crate::openvpn::connect(name, worker_cancel, tx, report)
                     }
                     Target::Imported(Kind::WireGuard, name) => {
-                        crate::wireguard::connect(name, worker_cancel, tx)
+                        crate::wireguard::connect(name, worker_cancel, tx, report)
                     }
                 })?;
         Ok(Self {
@@ -70,6 +72,7 @@ impl Session {
             status: "Contacting the VPN gateway…",
             cancel,
             progress,
+            samples,
             worker: Some(worker),
         })
     }
@@ -263,6 +266,7 @@ mod tests {
             status: "Starting",
             cancel,
             progress,
+            samples: mpsc::channel().1,
             browser_started: None,
             timed_out: false,
             worker: Some(thread::spawn(move || {

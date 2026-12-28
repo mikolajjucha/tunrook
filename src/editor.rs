@@ -318,3 +318,7 @@ mod tests {
         assert!(fields.openvpn().is_err());
     }
 }
+
+#[path = "revise.rs"]
+mod revise;
+pub use revise::existing;

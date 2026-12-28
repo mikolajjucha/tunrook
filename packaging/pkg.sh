@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-version=0.3.0
+version=0.4.0
 app="target/$version/Tunrook.app"
 test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
 python3 packaging/check.py "$app"

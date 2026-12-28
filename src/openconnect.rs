@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-const PROTOCOLS: [(&str, &str); 7] = [
+pub(super) const PROTOCOLS: [(&str, &str); 7] = [
     ("anyconnect", "AnyConnect"),
     ("gp", "GlobalProtect"),
     ("fortinet", "FortiGate SSL"),
@@ -32,7 +32,7 @@ pub struct Gateway {
     pub address: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
-    protocol: String,
+    pub(super) protocol: String,
 }
 
 impl Gateway {
@@ -169,6 +169,7 @@ pub fn connect(
     gateway: Gateway,
     mut cancel: UnixStream,
     tx: mpsc::Sender<&'static str>,
+    report: mpsc::Sender<crate::desktop::Sample>,
 ) -> io::Result<()> {
     let checked = Gateway::new(&gateway.protocol, &gateway.address).map_err(io::Error::other)?;
     let id = checked.login_id();
@@ -239,18 +240,24 @@ pub fn connect(
     }
     drop(login);
     let _ = tx.send("Establishing the tunnel…");
-    stream.set_nonblocking(true)?;
+    stream.set_read_timeout(Some(Duration::from_millis(250)))?;
     loop {
         if cancelled() {
             return Ok(());
         }
         let mut event = [0];
         match stream.read(&mut event) {
+            Ok(1) if event[0] == b'T' => crate::desktop::receive(&mut stream, &report)?,
             Ok(1) if event[0] == b'C' => {
                 entry.commit(&tx);
                 let _ = tx.send("Connected");
             }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
                 thread::sleep(Duration::from_millis(100))
             }
             _ => {

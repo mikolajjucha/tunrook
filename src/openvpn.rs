@@ -59,7 +59,12 @@ fn prompt(
     }
     Ok(true)
 }
-pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -> io::Result<()> {
+pub fn connect(
+    name: String,
+    mut cancel: UnixStream,
+    tx: Sender<&'static str>,
+    report: Sender<crate::desktop::Sample>,
+) -> io::Result<()> {
     ovpn_config::binary()
         .ok_or_else(|| io::Error::other("Install OpenVPN with brew install openvpn."))?;
     let bytes = Kind::OpenVpn.read(&name)?;
@@ -86,6 +91,10 @@ pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -
         let mut event = [0];
         let status = match stream.read(&mut event) {
             Ok(1) => match event[0] {
+                b'T' => {
+                    crate::desktop::receive(&mut stream, &report)?;
+                    continue;
+                }
                 b'C' => "Connected",
                 b'S' => CONNECTED_DNS,
                 b'P' => SPLIT_DNS,

@@ -17,3 +17,15 @@ pub fn connect(path: std::ffi::OsString) -> io::Result<UnixStream> {
         Ok(channel)
     }
 }
+
+pub fn report(stream: &mut UnixStream, value: &str) -> io::Result<()> {
+    use std::io::Write;
+    let mut buffer = [0; 98];
+    if value.len() > 96 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    buffer[0] = b'T';
+    buffer[1] = value.len() as u8;
+    buffer[2..2 + value.len()].copy_from_slice(value.as_bytes());
+    stream.write_all(&buffer[..2 + value.len()])
+}

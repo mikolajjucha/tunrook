@@ -1,4 +1,5 @@
 mod credentials;
+mod desktop;
 unsafe extern "C" {
     fn broker_status() -> i32;
     fn broker_change(enable: i32) -> i32;
@@ -28,6 +29,7 @@ use std::time::Duration;
 #[derive(Default)]
 struct Dashboard {
     menu: menu::Menu,
+    desktop: desktop::Desktop,
     wg: Vec<String>,
     ipsec: Vec<String>,
     ovpn: Vec<String>,
@@ -98,6 +100,55 @@ impl Dashboard {
         .detach();
         cx.notify();
     }
+    fn edit_existing(&mut self, old: Target, cx: &mut Context<Self>) {
+        if self.session.is_some() || self.editing || self.waiting() {
+            return;
+        }
+        self.editing = true;
+        self.error = None;
+        cx.spawn(async move |this, cx| {
+            let result = editor::existing(old.clone(), cx).await;
+            let _ = this.update(cx, |v, cx| {
+                v.editing = false;
+                match result {
+                    Ok(Some(revision)) => {
+                        v.error = revision.warning;
+                        let new = revision.target;
+                        if old != new {
+                            let rank = v.desktop.rank(&old);
+                            v.desktop.update(&old, 3);
+                            if rank & 2 != 0 {
+                                v.desktop.update(&new, 1);
+                            }
+                            if rank & 1 != 0 {
+                                v.desktop.update(&new, 2);
+                            }
+                        }
+                        match (&old, new) {
+                            (Target::Imported(_, previous), Target::Imported(kind, name)) => {
+                                let names = v.imported(kind);
+                                names.retain(|n| n != previous);
+                                names.push(name);
+                                names.sort();
+                            }
+                            (Target::OpenConnect(previous), Target::OpenConnect(g)) => {
+                                if let Some(slot) =
+                                    v.gateways.iter_mut().find(|row| *row == previous)
+                                {
+                                    *slot = g;
+                                }
+                            }
+                            _ => unreachable!(),
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => v.error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
     fn persist(&mut self, rows: Vec<openconnect::Gateway>) {
         match openconnect::save(&rows) {
             Ok(()) => {
@@ -122,6 +173,7 @@ impl Dashboard {
         if self.editing {
             return;
         }
+        self.desktop.cancel();
         let picker = dropped.is_none().then(|| {
             cx.prompt_for_paths(PathPromptOptions {
                 files: true,
@@ -195,6 +247,7 @@ impl Dashboard {
                         cx.notify();
                         return;
                     }
+                    v.desktop.update(&target, 3);
                     match target {
                         Target::OpenConnect(g) => {
                             let mut rows = v.gateways.clone();
@@ -252,7 +305,26 @@ impl Dashboard {
         };
         let busy = active.is_some_and(|s| s.status != "Interface up · no recent handshake");
         let mut line = row(name, protocol.into(), dot, idx, busy);
-        if active.is_none() {
+        let star = target.clone();
+        let favorite = self.desktop.rank(&target) & 2 != 0;
+        line = line.child(
+            action(
+                ("favorite", idx),
+                if favorite { "★" } else { "☆" },
+                if favorite { AMBER } else { MUTED },
+            )
+            .text_size(px(15.))
+            .on_click(cx.listener(move |v, _, _, cx| {
+                v.desktop.update(&star, 1);
+                cx.notify();
+            })),
+        );
+        if self.session.is_none() && !self.waiting() {
+            let item = target.clone();
+            line = line.child(
+                action(("edit", idx), "Edit", MUTED)
+                    .on_click(cx.listener(move |v, _, _, cx| v.edit_existing(item.clone(), cx))),
+            );
             let item = target.clone();
             line = line.child(
                 remove_button(idx)
@@ -280,12 +352,14 @@ impl Dashboard {
         self.error = None;
         if let Some(session) = self.session.as_mut() {
             if session.gateway == target {
+                self.desktop.cancel();
                 menu::cancel_prompt();
                 if let Err(e) = session.stop() {
                     self.error = Some(e.to_string());
                 }
             }
         } else {
+            self.desktop.starting();
             match session::Session::start(target) {
                 Ok(s) => self.session = Some(s),
                 Err(e) => self.error = Some(e.to_string()),
@@ -351,6 +425,10 @@ impl Dashboard {
             Ok(rows) => view.gateways = rows,
             Err(_) => view.unreadable = true,
         }
+        view.desktop.init();
+        for target in view.targets() {
+            view.desktop.update(&target, 0);
+        }
         if view.count() == 0 && !view.unreadable {
             view.setup = Setup::Choose;
         }
@@ -366,9 +444,17 @@ impl Dashboard {
                 tick = (tick + 1) % 12;
                 if this
                     .update(cx, |view, cx| {
+                        view.desktop_tick(tick, cx);
                         if let Some(session) = view.session.as_mut() {
                             let old = session.status;
                             let result = session.poll();
+                            for sample in session.samples.try_iter() {
+                                view.desktop.sample(sample);
+                            }
+                            if old != session.status {
+                                view.desktop
+                                    .observed(session.status, session.gateway.clone());
+                            }
                             if let Some(warning) = session.warning.take() {
                                 view.error = Some(warning.into());
                                 cx.notify();
@@ -379,10 +465,12 @@ impl Dashboard {
                                 Ok(true) if session.status == old => {}
                                 Ok(true) => cx.notify(),
                                 Ok(false) => {
+                                    view.desktop.finished(false);
                                     view.session = None;
                                     cx.notify();
                                 }
                                 Err(e) => {
+                                    view.desktop.finished(true);
                                     view.error = Some(e.to_string());
                                     view.session = None;
                                     cx.notify();
@@ -544,6 +632,7 @@ impl Render for Dashboard {
                         .when(self.session.is_some(), |s| s.opacity(0.45))
                         .when(self.session.is_none(), |s| {
                             s.on_click(cx.listener(|v, _, _, cx| {
+                                v.desktop.cancel();
                                 v.setup = Setup::Choose;
                                 v.error = None;
                                 cx.notify();
@@ -561,22 +650,28 @@ impl Render for Dashboard {
                     .child("Choose New VPN to add a server or import a file."),
             );
         }
-        for (i, name) in self.wg.iter().enumerate() {
-            list = list.child(self.tunnel(i, Target::Imported(Kind::WireGuard, name.clone()), cx));
-        }
-        for (i, name) in self.ovpn.iter().enumerate() {
-            list = list.child(self.tunnel(
-                i + self.wg.len(),
-                Target::Imported(Kind::OpenVpn, name.clone()),
-                cx,
+        if self.waiting() {
+            list = list.child(heading("Reconnecting after wake…").child(
+                action("cancel-wake", "Cancel", RED).on_click(cx.listener(|v, _, _, cx| {
+                    v.desktop.cancel();
+                    cx.notify();
+                })),
             ));
         }
-        for (i, name) in self.ipsec.iter().enumerate() {
-            list = list.child(self.tunnel(
-                i + self.wg.len() + self.ovpn.len(),
-                Target::Imported(Kind::Ipsec, name.clone()),
-                cx,
-            ));
+        for (i, t) in self.targets().into_iter().enumerate() {
+            let active = self.session.as_ref().is_some_and(|s| s.gateway == t);
+            list = list.child(self.tunnel(i, t, cx));
+            if active && let Some(info) = &self.desktop.detail {
+                list = list.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .bg(rgb(0x212d2b))
+                        .text_size(px(11.))
+                        .text_color(rgb(GREEN))
+                        .child(info.clone()),
+                );
+            }
         }
         if self.unreadable {
             list = list.child(
@@ -593,13 +688,6 @@ impl Render for Dashboard {
                     .child("OpenConnect is missing. Reinstall Tunrook."),
             );
         }
-        for (i, g) in self.gateways.iter().enumerate() {
-            list = list.child(self.tunnel(
-                i + self.ipsec.len() + self.wg.len() + self.ovpn.len(),
-                Target::OpenConnect(g.clone()),
-                cx,
-            ));
-        }
         let profiles = self.profiles.as_deref().unwrap_or_default();
         if self.show_system {
             list = div()
@@ -608,13 +696,53 @@ impl Render for Dashboard {
                 .min_h_0()
                 .overflow_y_scroll()
                 .child(
-                    heading("Saved sign-ins").child(action("done", "Done", BLUE).on_click(
-                        cx.listener(|v, _, _, cx| {
+                    heading("Settings").child(action("done", "Done", BLUE).on_click(cx.listener(
+                        |v, _, _, cx| {
                             v.show_system = false;
                             cx.notify();
-                        }),
-                    )),
+                        },
+                    ))),
                 );
+            for (bit, label) in [
+                (1, "Launch at login"),
+                (2, "Reconnect after wake"),
+                (4, "Connection notifications"),
+                (8, "Hide Dock icon"),
+            ] {
+                let on = self.desktop.settings & bit != 0;
+                let pending = bit == 1 && self.desktop.settings & 16 != 0;
+                let state = if pending {
+                    "Approve…"
+                } else if on {
+                    "On"
+                } else {
+                    "Off"
+                };
+                let control = action(
+                    ("pref", bit as usize),
+                    state,
+                    if on { GREEN } else { MUTED },
+                )
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.error = (!v.desktop.change(bit)).then(|| {
+                        "Open the installed Tunrook app and check macOS System Settings.".into()
+                    });
+                    cx.notify();
+                }));
+                list = list.child(
+                    div()
+                        .h(px(32.))
+                        .flex_none()
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_size(px(12.))
+                        .child(label)
+                        .child(control),
+                );
+            }
+            list = list.child(heading("Saved sign-ins"));
             if self.saved.is_empty() {
                 list = list.child(
                     div()
@@ -836,6 +964,7 @@ impl Render for Dashboard {
                         .on_click(cx.listener(|v, _, _, cx| {
                             v.show_system = !v.show_system;
                             if v.show_system {
+                                v.desktop.refresh();
                                 v.broker = unsafe { broker_status() };
                                 v.refresh_saved();
                                 v.refresh(None, cx);
@@ -864,6 +993,7 @@ fn main() {
         return;
     }
     let app = gpui_platform::application();
+    app.on_open_urls(desktop::enqueue);
     app.on_reopen(|_| menu::show());
     app.run(|cx| {
         cx.on_window_closed(|cx, _| cx.quit()).detach();

@@ -195,3 +195,15 @@ int credential_exists(const char *account) {
         return rc == errSecSuccess;
     }
 }
+
+int profile_replace(int kind, const char *previous, const char *account, const void *bytes,
+                    size_t size) {
+    @autoreleasepool {
+        NSDictionary *changes = @{
+            (__bridge id)kSecAttrAccount : @(account),
+            (__bridge id)kSecValueData : [NSData dataWithBytes:bytes length:size]
+        };
+        return SecItemUpdate((__bridge CFDictionaryRef)query(kind, previous),
+                             (__bridge CFDictionaryRef)changes);
+    }
+}

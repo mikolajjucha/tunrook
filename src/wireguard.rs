@@ -4,7 +4,12 @@ use std::{
     sync::mpsc::Sender,
     time::{Duration, Instant},
 };
-pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -> io::Result<()> {
+pub fn connect(
+    name: String,
+    mut cancel: UnixStream,
+    tx: Sender<&'static str>,
+    report: Sender<crate::desktop::Sample>,
+) -> io::Result<()> {
     if crate::wg_config::installation().is_none() {
         return Err(io::Error::other(
             "Install wireguard-tools and wireguard-go via Homebrew.",
@@ -42,6 +47,7 @@ pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -
         let mut event = [0];
         match stream.read(&mut event) {
             Ok(1) => match event[0] {
+                b'T' => crate::desktop::receive(&mut stream, &report)?,
                 b'C' => {
                     let _ = tx.send("Recent handshake");
                 }

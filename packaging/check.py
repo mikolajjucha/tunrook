@@ -2,9 +2,17 @@
 from pathlib import Path
 import subprocess as sp
 import sys
+import plistlib
 import tempfile
 
 root = Path(sys.argv[1]).resolve()/'Contents'
+info = plistlib.loads((root/'Info.plist').read_bytes())
+if info['CFBundleShortVersionString'] == '0.4.0':
+    types = info['CFBundleDocumentTypes']
+    if {ext for entry in types for ext in entry['CFBundleTypeExtensions']} != {'conf', 'ovpn'}:
+        raise RuntimeError('Missing VPN profile file associations')
+    if any(entry['LSHandlerRank'] != 'Alternate' for entry in types):
+        raise RuntimeError('Tunrook must not claim unrelated configuration files')
 mac = root/'MacOS'
 lib = root/'Frameworks'
 sp.run(['codesign','--verify','--deep','--strict',root.parent],check=True)

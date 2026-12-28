@@ -23,7 +23,7 @@ class Tunnel(unittest.TestCase):
                             client.settimeout(3)
                             client.sendall(protocol + b"\nhttps://vpn.test\npin\nvpn.test\n127.0.0.1\nsynthetic-cookie\n")
                             if protocol == b"gp":
-                                self.assertEqual(client.recv(1), b"C")
+                                self.assertEqual(client.recv(11, socket.MSG_WAITALL), b"T\x0810.1.2.3C")
                         self.assertEqual(worker.wait(timeout=3), 0 if protocol == b"gp" else 1)
 
 

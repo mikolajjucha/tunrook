@@ -138,6 +138,9 @@ fn run(stream: &mut UnixStream, bin: &Path, run_dir: &Path) -> io::Result<()> {
         {
             break;
         }
+        if interface.is_none() {
+            channel::report(stream, device)?;
+        }
         interface = Some(device.to_owned());
         let Ok(result) = command(bin, "wg")
             .args(["show", device, "latest-handshakes"])
@@ -248,6 +251,9 @@ esac"#,
                 .write_all(&(input.len() as u32).to_be_bytes())
                 .unwrap();
             client.write_all(input.as_bytes()).unwrap();
+            let mut frame = [0; 8];
+            client.read_exact(&mut frame).unwrap();
+            assert_eq!(&frame, b"T\x06utun42");
             let mut event = [0];
             client.read_exact(&mut event).unwrap();
             assert_eq!(event[0], if handshake { b'C' } else { b'U' });

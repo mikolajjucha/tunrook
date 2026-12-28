@@ -1,0 +1,26 @@
+#import "../src/desktop.m"
+#include <assert.h>
+
+int main(void) {
+    @autoreleasepool {
+        // The test executable has its own defaults domain. Never register login items.
+        assert(!bundled());
+        desktop_install();
+        NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
+        [center postNotificationName:NSWorkspaceWillSleepNotification object:nil];
+        [center postNotificationName:NSWorkspaceDidWakeNotification object:nil];
+        assert(desktop_power() == 3 && desktop_power() == 0);
+        const char *first = "test-a", *second = "test-b";
+        desktop_rank(first, 3);
+        desktop_rank(second, 3);
+        assert(desktop_rank(first, 1) == 2);
+        assert(desktop_rank(first, 2) == 3);
+        assert(desktop_rank(second, 2) == 1);
+        assert(desktop_rank(first, 0) == 2);
+        assert(desktop_rank(first, 3) == 0 && desktop_rank(second, 3) == 0);
+        assert(desktop_change(2, 1) && (desktop_settings() & 2));
+        assert(desktop_change(2, 0) && !(desktop_settings() & 2));
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:resume];
+        puts("Sleep events, wake preference, favorites and last profile passed.");
+    }
+}

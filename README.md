@@ -23,6 +23,8 @@
 > [!IMPORTANT]
 > **Test release for Apple Silicon Macs running macOS 27.2 or later.** Built and tested locally on macOS 27.3. The app is ad-hoc signed, the PKG is unsigned, and neither download is notarized by Apple. macOS may block installation. See the [release notes](https://github.com/mikolajjucha/tunrook/releases/tag/v0.3.0) for limitations.
 
+**Coming in 0.4.0** · [Edit profiles, pin favorites and reconnect after wake](docs/profiles.md#daily-use-in-040). These features are in the source build. The downloads above are still 0.3.0.
+
 ## Quick start
 
 **Choose one installer.** Both include all four VPN engines. You’ll need a VPN server or provider account of your own.

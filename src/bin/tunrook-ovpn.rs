@@ -154,6 +154,13 @@ fn supervise_with<T>(
                             return Err(err);
                         }
                     };
+                    if let Some(ip) = line
+                        .split(',')
+                        .nth(3)
+                        .and_then(|v| v.parse::<std::net::IpAddr>().ok())
+                    {
+                        channel::report(ui, &ip.to_string())?;
+                    }
                     ui.write_all(match &resolver {
                         Some((_, true)) => b"P",
                         Some((_, false)) => b"S",
@@ -299,7 +306,12 @@ mod tests {
                 ("RECONNECTING", b'R', 1),
                 ("CONNECTED", b'P', 2),
             ] {
-                writeln!(server, ">STATE:1,{state},").unwrap();
+                writeln!(server, ">STATE:1,{state},SUCCESS,10.1.2.3,192.0.2.1").unwrap();
+                if state == "CONNECTED" {
+                    let mut sample = [0; 10];
+                    ui.read_exact(&mut sample).unwrap();
+                    assert_eq!(&sample, b"T\x0810.1.2.3");
+                }
                 let mut code = [0];
                 ui.read_exact(&mut code).unwrap();
                 assert_eq!(code, [event]);
