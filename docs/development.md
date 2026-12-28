@@ -52,7 +52,7 @@ This builds the app, checks OpenVPN on loopback and stages the DMG, PKG, source 
 
 ## GitHub Releases
 
-Run **macOS checks** manually on main to test packaging without publishing. After approval, push a tag matching the Cargo version (for example `v0.8.2`). Only the tag push enables the separate publish job. The macOS job builds and tests with read-only access. The publish job creates a draft, checks GitHub asset digests against the build, publishes a pre-release and verifies the four digests again. It never replaces an existing release. Inspect any failed draft before retrying. Check public downloads and update the README after publication.
+Run **macOS checks** manually on main to test packaging without publishing. After approval, push a tag matching the Cargo version (for example `v0.8.2`). Only the tag push enables the separate publish job. The macOS job builds and tests with read-only access. The publish job creates a draft, checks GitHub asset digests against the build, publishes a pre-release and verifies the four digests again. If the same tag is already public, the publish script exits successfully without replacing any assets. Inspect any failed draft before retrying. Check public downloads and update the README after publication.
 
 ## Local images
 
