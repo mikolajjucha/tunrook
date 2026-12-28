@@ -62,7 +62,7 @@ fn external_credentials_and_dns_hook() {
             "dhcp-option DNS 10.1.1.1\ndhcp-option DOMAIN corp.test",
         ),
         (
-            "pkcs12 test.p12",
+            "pkcs12 test.p12\nverify-x509-name \"openvpn-server\" name",
             "dns server 1 address 10.1.1.1\ndns search-domains corp.test",
         ),
     ] {

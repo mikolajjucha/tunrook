@@ -139,6 +139,56 @@ mod tests {
     const CLIENT: &str = "client\ndev tun\nremote vpn.invalid\n";
     const CA: &str = "-----BEGIN CERTIFICATE-----\nZXhhbXBsZQ==\n-----END CERTIFICATE-----";
     #[test]
+    fn pfsense_export_keeps_the_quoted_certificate_check() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("client.p12"), [0x30, 1, 0]).unwrap();
+        fs::write(
+            dir.path().join("client-tls.key"),
+            "-----BEGIN OpenVPN Static key V1-----\n1234\n-----END OpenVPN Static key V1-----",
+        )
+        .unwrap();
+        let profile = r#"dev tun
+persist-tun
+persist-key
+data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC
+data-ciphers-fallback AES-256-CBC
+auth SHA256
+tls-client
+client
+resolv-retry infinite
+remote vpn.invalid 2997 udp4
+nobind
+verify-x509-name "openvpn-server" name
+auth-user-pass
+pkcs12 client.p12
+tls-auth client-tls.key 1
+remote-cert-tls server
+explicit-exit-notify
+# route 10.1.0.0 255.255.255.0
+"#;
+        let parsed = import(&dir.path().join("test.ovpn"), profile).unwrap();
+        assert!(parsed.contains("verify-x509-name openvpn-server name\n"));
+        assert!(parsed.contains("key-direction 1\n") && parsed.contains("<pkcs12>"));
+        assert!(!parsed.contains("route "));
+        assert_eq!(parse(&parsed).unwrap(), parsed);
+        for bad in [
+            r#""unclosed"#,
+            r#""server"extra"#,
+            r#""server;run""#,
+            r#""" "#,
+            r#""server" up script"#,
+        ] {
+            assert!(
+                import(
+                    &dir.path().join("test.ovpn"),
+                    &profile.replace(r#""openvpn-server""#, bad)
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
     fn imports_files_once() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();

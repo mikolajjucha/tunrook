@@ -240,7 +240,7 @@ pub fn parse(input: &str) -> Result<Zeroizing<String>, String> {
             body_start = out.len();
             continue;
         }
-        let parts: Vec<_> = line
+        let mut parts: Vec<_> = line
             .split_ascii_whitespace()
             .take_while(|v| !v.starts_with(['#', ';']))
             .collect();
@@ -256,6 +256,21 @@ pub fn parse(input: &str) -> Result<Zeroizing<String>, String> {
                 "External credentials are unsupported. Use auth-user-pass without a filename."
                     .into(),
             );
+        }
+        // pfSense quotes the expected certificate name. Only remove matching
+        // delimiters, then apply the same atom and verification mode checks.
+        if opt == "verify-x509-name"
+            && let Some(value) = parts.get_mut(1)
+        {
+            for quote in ['"', '\''] {
+                if let Some(name) = value
+                    .strip_prefix(quote)
+                    .and_then(|v| v.strip_suffix(quote))
+                {
+                    *value = name;
+                    break;
+                }
+            }
         }
         if !allowed(&parts) {
             return Err(bad());
