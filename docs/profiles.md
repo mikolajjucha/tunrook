@@ -4,8 +4,6 @@
 
 ## Daily use in 0.5.0
 
-The following changes are in the source build. The 0.4.0 installers still use separate Edit and × controls.
-
 - **Import missing files.** If Tunrook cannot read a relative OpenVPN certificate or key, the import form lists the missing files together. Click each filename to choose its replacement, check the profile name and save. Only pick files you trust. Cancelling leaves the original files untouched.
 - **Profile actions.** While disconnected, click **•••** or right-click a profile. Choose **Edit**, **Remove** or **Connect at launch**. Selecting a startup profile replaces the previous selection. Choose **Disable auto-connect** to turn it off. A three-second delay lets you cancel. Launching with a configuration file skips automatic startup. Turn on **Launch at login** separately to run Tunrook at macOS login.
 - **Reconnect on network change** is optional. Tunrook watches local addresses on active physical network interfaces. After an address change it waits three seconds for the network to settle before restarting a previously confirmed tunnel. When offline, it waits for an address to return. A same-address Wi-Fi change may go undetected. OpenConnect and IPsec can also retry a reported tunnel loss. Stop cancels a pending restart. A new login or administrator prompt may appear.
@@ -15,7 +13,7 @@ The following changes are in the source build. The 0.4.0 installers still use se
 ## Daily use in 0.4.0
 
 - In Finder, use **Open With → Tunrook** for trusted OpenVPN `.ovpn` or WireGuard `.conf` files. Double-click if Tunrook is the selected app. This imports a copy without connecting or changing the original file.
-- While disconnected, click **Edit** to rename a profile or change its settings. WireGuard and OpenVPN show supported fields already present in the profile. Reimport to replace key files or certificates. Leave the IPsec pre-shared key blank to keep it. Changed imported profiles and changed gateway endpoints require a fresh sign-in.
+- While disconnected, click **••• → Edit** to rename a profile or change its settings. WireGuard and OpenVPN show supported fields already present in the profile. Reimport to replace key files or certificates. Leave the IPsec pre-shared key blank to keep it. Changed imported profiles and changed gateway endpoints require a fresh sign-in.
 - Click **☆** to pin a profile. Favorites and the last successful connection appear first in the window and menu bar.
 - The active row shows elapsed time. Where the engine identifies the tunnel, it also shows the VPN address and received/sent bytes. Counters reflect the tunnel interface or current IPsec security association and can reset on rekey.
 - In **⚙**, enable launch at login, hide the Dock icon, or opt into connection notifications. Notifications omit profile names and addresses. Use the menu bar icon to reopen the window.

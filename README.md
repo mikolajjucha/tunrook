@@ -3,29 +3,27 @@
 </p>
 
 <p align="center">
-  <strong>macOS · Apple Silicon · v0.4.0 preview</strong><br>
+  <strong>macOS · Apple Silicon · v0.5.0 preview</strong><br>
   OpenVPN, WireGuard, OpenConnect and IPsec in one menu bar app.
 </p>
 
 <p align="center">
-  <a href="https://github.com/mikolajjucha/tunrook/releases/download/v0.4.0/Tunrook-0.4.0-arm64.dmg"><img src="docs/images/download-dmg.svg" width="216" alt="Download DMG — recommended, 30 MB"></a>
+  <a href="https://github.com/mikolajjucha/tunrook/releases/download/v0.5.0/Tunrook-0.5.0-arm64.dmg"><img src="docs/images/download-dmg.svg" width="216" alt="Download DMG — recommended, 30 MB"></a>
   &nbsp;
-  <a href="https://github.com/mikolajjucha/tunrook/releases/download/v0.4.0/Tunrook-0.4.0-arm64.pkg"><img src="docs/images/download-pkg.svg" width="216" alt="Download PKG — optional helper, 26 MB"></a>
+  <a href="https://github.com/mikolajjucha/tunrook/releases/download/v0.5.0/Tunrook-0.5.0-arm64.pkg"><img src="docs/images/download-pkg.svg" width="216" alt="Download PKG — optional helper, 26 MB"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/mikolajjucha/tunrook/releases/tag/v0.4.0">Release notes</a> &nbsp; · &nbsp;
-  <a href="https://github.com/mikolajjucha/tunrook/releases/download/v0.4.0/SHA256SUMS">SHA-256 checksums</a> &nbsp; · &nbsp;
+  <a href="https://github.com/mikolajjucha/tunrook/releases/tag/v0.5.0">Release notes</a> &nbsp; · &nbsp;
+  <a href="https://github.com/mikolajjucha/tunrook/releases/download/v0.5.0/SHA256SUMS">SHA-256 checksums</a> &nbsp; · &nbsp;
   <a href="docs/profiles.md">Profile guide</a> &nbsp; · &nbsp;
   <a href="https://ko-fi.com/mikolajjucha/goal?g=0">Support on Ko-fi</a>
 </p>
 
 > [!IMPORTANT]
-> **Test release for Apple Silicon Macs running macOS 27.2 or later.** Built and tested locally on macOS 27.3. The app is ad-hoc signed, the PKG is unsigned, and neither download is notarized by Apple. macOS may block installation. See the [release notes](https://github.com/mikolajjucha/tunrook/releases/tag/v0.4.0) for limitations.
+> **Test release for Apple Silicon Macs running macOS 27.2 or later.** Built and tested locally on macOS 27.3. The app is ad-hoc signed, the PKG is unsigned, and neither download is notarized by Apple. macOS may block installation. See the [release notes](https://github.com/mikolajjucha/tunrook/releases/tag/v0.5.0) for limitations.
 
-**New in 0.4.0** · [Edit profiles, pin favorites and reconnect after wake](docs/profiles.md#daily-use-in-040). Open trusted VPN files from Finder and see connection time and traffic in the app.
-
-**0.5.0 source preview** · [Complete an OpenVPN import, connect at launch and review connection diagnostics](docs/profiles.md#daily-use-in-050). The downloads above are still 0.4.0.
+**New in 0.5.0** · [Complete an OpenVPN import, connect at launch and review connection diagnostics](docs/profiles.md#daily-use-in-050). Right-click a profile or choose **•••** for more actions.
 
 ## Quick start
 
@@ -83,4 +81,4 @@ Tunrook uses Rust, [GPUI](https://www.gpui.rs/) and AppKit. See the [development
 
 When [reporting a problem](https://github.com/mikolajjucha/tunrook/issues), include your macOS version, VPN client version and steps to reproduce it. Use synthetic profiles and remove credentials, keys, cookies and private hostnames.
 
-Tunrook is [MIT licensed](LICENSE). Bundled dependencies retain their own licenses. [Third-party sources and notices](https://github.com/mikolajjucha/tunrook/releases/download/v0.4.0/Tunrook-0.4.0-third-party-sources.tar.gz) are included with the release.
+Tunrook is [MIT licensed](LICENSE). Bundled dependencies retain their own licenses. [Third-party sources and notices](https://github.com/mikolajjucha/tunrook/releases/download/v0.5.0/Tunrook-0.5.0-third-party-sources.tar.gz) are included with the release.
