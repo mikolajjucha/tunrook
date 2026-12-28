@@ -67,6 +67,7 @@ static void check_editors(NSWindow *window) {
             assert(!editor.fields[@"protocol"] && editor.fortinet);
         [submit performClick:nil];
         assert(!request && submit.enabled);
+        assert(editor.invalidField && editor.requiredLabel.superview == editor.invalidField.superview);
         if (kind == 4) {
             assert([editor.fields[@"psk"] isKindOfClass:NSSecureTextField.class]);
             assert(!editor.fields[@"password"]);
@@ -83,6 +84,8 @@ static void check_editors(NSWindow *window) {
             editor.fields[@"host"].stringValue = @"demo.invalid";
         else
             paste_fixture((NSTextField *)editor.fields[key], @"demo.invalid");
+        if (kind == 2 || kind == 3)
+            assert(!editor.invalidField && !editor.requiredLabel.superview);
         if (kind < 2) {
             [submit performClick:nil];
             assert(editor.sections[0].hidden && !editor.sections[1].hidden && !request);

@@ -15,6 +15,8 @@ static NSColor *tint(void) { return [NSColor colorWithSRGBRed:0.56 green:0.83 bl
 @property(nonatomic, strong) NSTextField *hint;
 @property(nonatomic, strong) NSView *section;
 @property(nonatomic, strong) NSControl *first;
+@property(nonatomic, weak) NSControl *invalidField;
+@property(nonatomic, strong) NSTextField *requiredLabel;
 @property(nonatomic) CGFloat y;
 @end
 static ProfileEditor *editor;
@@ -27,7 +29,33 @@ static NSMutableData *request;
                           ? @"Next →"
                           : @"Save profile");
 }
+- (void)clearRequired {
+    if (!self.invalidField)
+        return;
+    NSView *row = self.invalidField.superview;
+    row.layer.borderColor = tint().CGColor;
+    row.layer.borderWidth = self.invalidField.currentEditor ? 1 : 0;
+    [self.requiredLabel removeFromSuperview];
+    self.invalidField = nil;
+    page_error(self, @"");
+}
+- (void)markRequired:(NSControl *)field {
+    [self clearRequired];
+    self.invalidField = field;
+    NSView *row = field.superview;
+    row.layer.borderWidth = 1;
+    row.layer.borderColor = NSColor.systemRedColor.CGColor;
+    NSTextField *badge = [NSTextField labelWithString:@"Required"];
+    badge.textColor = NSColor.systemRedColor;
+    badge.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+    badge.alignment = NSTextAlignmentRight;
+    badge.autoresizingMask = NSViewMinXMargin;
+    badge.frame = NSMakeRect(row.bounds.size.width - 80, 25, 68, 16);
+    self.requiredLabel = badge;
+    [row addSubview:badge];
+}
 - (void)selectSection:(NSSegmentedControl *)sender {
+    [self clearRequired];
     page_error(self, @"");
     [self updateAction];
     for (NSView *v in self.sections)
@@ -53,6 +81,10 @@ static NSMutableData *request;
     self.y = v.bounds.size.height;
 }
 - (void)controlTextDidChange:(NSNotification *)note {
+    if (self.invalidField == note.object &&
+        [[self.invalidField.stringValue stringByTrimmingCharactersInSet:
+          NSCharacterSet.whitespaceAndNewlineCharacterSet] length])
+        [self clearRequired];
     NSString *key = [note.object identifier];
     if ([key isEqual:@"networks"])
         [(NSPopUpButton *)self.fields[@"routing"] selectItemAtIndex:3];
@@ -60,11 +92,13 @@ static NSMutableData *request;
         [(NSPopUpButton *)self.fields[@"resolver"] selectItemAtIndex:2];
 }
 - (void)controlTextDidBeginEditing:(NSNotification *)note {
+    if (self.invalidField == note.object) return;
     NSView *tile = [note.object superview];
     tile.layer.borderColor = tint().CGColor;
     tile.layer.borderWidth = 1;
 }
 - (void)controlTextDidEndEditing:(NSNotification *)note {
+    if (self.invalidField == note.object) return;
     NSView *tile = [note.object superview];
     tile.layer.borderWidth = 0;
 }
@@ -305,6 +339,7 @@ static NSMutableData *request;
     }
 }
 - (BOOL)checkRequired {
+    [self clearRequired];
     NSArray *keys =
         self.fields[@"psk"]       ? @[ @"name", @"host", @"user", @"psk" ]
         : self.fields[@"gateway"] ? @[ @"gateway" ]
@@ -332,6 +367,7 @@ static NSMutableData *request;
                 }
             }
             [self.window makeFirstResponder:field];
+            [self markRequired:field];
             page_error(self, [NSString stringWithFormat:@"Enter %@ to continue.",
                                                         field.accessibilityLabel.lowercaseString]);
             [self updateAction];
