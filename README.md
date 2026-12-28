@@ -27,6 +27,12 @@
 
 [Share your test result](https://github.com/mikolajjucha/tunrook/issues/new?template=preview.yml) · [See all releases](https://github.com/mikolajjucha/tunrook/releases)
 
+## See Tunrook in action
+
+[![Import an OpenVPN profile, connect and inspect traffic, routes and DNS using demo data](docs/images/demo.webp)](https://github.com/mikolajjucha/tunrook/releases/download/v0.8.2/Tunrook.mp4)
+
+[Download the full demo](https://github.com/mikolajjucha/tunrook/releases/download/v0.8.2/Tunrook.mp4) · 22 seconds · MP4 · 7.7 MB · Simulated connection
+
 ## Quick start
 
 **Choose one installer.** Both include all four VPN engines. You’ll need a VPN server or provider account of your own.
