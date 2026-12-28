@@ -20,18 +20,39 @@ static void paste_fixture(NSTextField *field, NSString *value) {
 }
 
 static void check_editors(NSWindow *window) {
-    for (int kind = 0; kind < 3; kind++) {
+    for (int kind = 0; kind < 4; kind++) {
         NSRect original = window.frame;
         show_editor(kind);
         assert(editor.window == window && !window.attachedSheet);
-        NSString *key = kind == 2 ? @"gateway" : @"name";
-        paste_fixture((NSTextField *)editor.fields[key], @"demo.invalid");
+        NSString *key = kind >= 2 ? @"gateway" : @"name";
+        if (kind < 2)
+            paste_fixture((NSTextField *)editor.fields[key], @"demo.invalid");
         NSButton *submit = nil;
         for (NSView *v in window.contentView.subviews.lastObject.subviews)
             if ([v isKindOfClass:NSButton.class] && [(NSButton *)v tag] == 1)
                 submit = (NSButton *)v;
         assert(submit);
-        if (kind != 2) {
+        if (kind == 2) {
+            NSPopUpButton *client = (NSPopUpButton *)editor.fields[@"protocol"];
+            assert(client.numberOfItems == 6);
+            for (NSInteger i = 0; i < 6; i++)
+                assert([client itemAtIndex:i].tag == (i >= 2 ? i + 1 : i));
+        }
+        if (kind == 3)
+            assert(!editor.fields[@"protocol"] && editor.fortinet);
+        [submit performClick:nil];
+        assert(!request && submit.enabled);
+        if (kind == 0) {
+            editor.fields[@"Address"].stringValue = @"10.0.0.2/32";
+            editor.fields[@"PrivateKey"].stringValue = @"fixture";
+            editor.fields[@"Endpoint"].stringValue = @"demo.invalid:1234";
+            editor.fields[@"AllowedIPs"].stringValue = @"10.0.0.0/8";
+            editor.fields[@"PublicKey"].stringValue = @"fixture";
+        } else if (kind == 1)
+            editor.fields[@"host"].stringValue = @"demo.invalid";
+        else
+            paste_fixture((NSTextField *)editor.fields[key], @"demo.invalid");
+        if (kind < 2) {
             [submit performClick:nil];
             assert(editor.sections[0].hidden && !editor.sections[1].hidden && !request);
         }
@@ -44,6 +65,8 @@ static void check_editors(NSWindow *window) {
                                                              options:0
                                                                error:nil];
         assert([data[key] isEqual:@"demo.invalid"]);
+        if (kind >= 2)
+            assert([data[@"protocol"] isEqual:kind == 3 ? @"2" : @"0"]);
         editor_reply("Try again");
         assert(submit.enabled && [editor.fields[key].stringValue isEqual:@"demo.invalid"]);
         if (kind == 1) {

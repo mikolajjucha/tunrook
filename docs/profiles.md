@@ -4,7 +4,7 @@
 
 ## OpenVPN
 
-Install OpenVPN with `brew install openvpn`. For manual setup, choose **+ Add** next to OpenVPN.
+Install OpenVPN with `brew install openvpn`. For manual setup, choose **+ New VPN → OpenVPN**.
 
 1. In **Server**, name the connection, enter the host and port, then choose UDP or TCP and the sign-in method.
 2. Select **Next** to open **Identity**. Choose a CA certificate or a PKCS#12 bundle. Add client credentials and a TLS key if your provider requires them. You can pick individual files from different folders.
@@ -55,9 +55,9 @@ Without DNS servers, existing settings stay in use. If the helper cannot install
 
 ## WireGuard
 
-Install the tools with `brew install wireguard-tools wireguard-go`. For a single peer, choose **+ Add** next to WireGuard. In **Interface**, name the profile and paste your device address and private key. Choose **Next** and enter the peer endpoint with its port, public key and allowed IP ranges. Select **Save profile**. Keep the private key on this Mac.
+Install the tools with `brew install wireguard-tools wireguard-go`. For a single peer, choose **+ New VPN → WireGuard**. In **This Mac**, name the profile and paste your device address and private key. Choose **Next** and enter the peer endpoint with its port, public key and allowed IP ranges. Select **Save profile**. Keep the private key on this Mac.
 
-<img src="images/wireguard.png" width="370" alt="WireGuard Interface tab with a masked private key field and optional DNS, MTU and listen port">
+<img src="images/wireguard.png" width="370" alt="WireGuard device address, private key and optional DNS fields">
 
 For multiple peers or an existing file, click **Import .conf** and select a trusted WireGuard client configuration. Tunrook uses the filename as the profile name and stores the validated configuration in your macOS login Keychain. It leaves the original file untouched. Duplicate names are rejected. Use **×** to remove a saved profile.
 
@@ -70,7 +70,13 @@ Tunrook runs one managed tunnel at a time. System VPN profiles remain independen
 
 ## OpenConnect
 
-Install the Homebrew client with `brew install openconnect`. Choose **+ Add gateway**, enter a gateway such as `vpn.example.com:8443/group`, select a [protocol](https://www.infradead.org/openconnect/protocols.html) and save. Options include AnyConnect, GlobalProtect, Fortinet, Pulse, Juniper, F5 and Array. Availability and login methods depend on the installed client and gateway.
+Install the Homebrew client with `brew install openconnect`. Choose **+ New VPN**, then match the client in your instructions.
+
+- **FortiClient / FortiGate → SSL VPN** uses the remote gateway and optional custom port, for example `vpn.example.com:10443`.
+- **FortiClient / FortiGate → IPsec VPN** shows a guide and a button to open FortiClient on your Mac. If your instructions mention IKEv2, Phase 1 and Phase 2, use this path. Tunrook does not establish this tunnel or collect its pre-shared key.
+- **Other work VPN** lets you select a [protocol](https://www.infradead.org/openconnect/protocols.html) and enter a gateway such as `vpn.example.com:8443/group`. Give the connection a name or leave it blank to display the address.
+
+<img src="images/gateway.png" width="370" alt="Work VPN client selector and remote gateway field">
 
 **Connect** asks the gateway for its sign-in form using libopenconnect. Enter your username, password and any follow-up verification codes in the Tunrook window. Select a group when the gateway offers one. Hardware token configuration and certificate enrollment are not implemented. Untrusted gateway certificates are rejected.
 

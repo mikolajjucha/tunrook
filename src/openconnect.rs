@@ -10,7 +10,7 @@ use std::{
 const PROTOCOLS: [(&str, &str); 7] = [
     ("anyconnect", "AnyConnect"),
     ("gp", "GlobalProtect"),
-    ("fortinet", "Fortinet"),
+    ("fortinet", "FortiGate SSL"),
     ("pulse", "Pulse Secure"),
     ("nc", "Juniper"),
     ("f5", "F5 BIG-IP"),
@@ -29,10 +29,22 @@ pub fn binary() -> Option<&'static str> {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Gateway {
     pub address: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     protocol: String,
 }
 
 impl Gateway {
+    pub fn display_name(&self) -> &str {
+        if self.name.is_empty() {
+            &self.address
+        } else {
+            &self.name
+        }
+    }
+    pub fn same_endpoint(&self, other: &Self) -> bool {
+        self.address == other.address && self.protocol == other.protocol
+    }
     pub fn label(&self) -> &'static str {
         PROTOCOLS
             .iter()
@@ -61,6 +73,7 @@ impl Gateway {
             return Err(invalid.into());
         }
         Ok(Self {
+            name: String::new(),
             address: url.as_str()["https://".len()..]
                 .trim_end_matches('/')
                 .into(),
@@ -260,6 +273,21 @@ mod tests {
         }
         assert!(Gateway::new("unknown", "vpn.test").is_err());
         assert_eq!(parse_form("").unwrap(), None);
+    }
+    #[test]
+    fn legacy_gateway_keeps_its_address_and_protocol() {
+        let legacy: Gateway =
+            serde_json::from_str(r#"{"address":"vpn.invalid","protocol":"fortinet"}"#).unwrap();
+        assert_eq!(legacy.display_name(), "vpn.invalid");
+        let mut named = parse_form("2\nhttps://vpn.invalid/").unwrap().unwrap();
+        named.name = "Office".into();
+        assert!(legacy.same_endpoint(&named));
+        assert_eq!(named.display_name(), "Office");
+        assert_eq!(named.label(), "FortiGate SSL");
+        assert_eq!(
+            serde_json::from_slice::<Gateway>(&serde_json::to_vec(&named).unwrap()).unwrap(),
+            named
+        );
     }
     #[test]
     fn maps_all_menu_choices_to_protocols() {

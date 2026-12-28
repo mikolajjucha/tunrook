@@ -20,12 +20,14 @@ Built with Rust, [GPUI](https://www.gpui.rs/) and AppKit. Bring your own VPN ser
 
 | Connection | Get started | Highlights |
 | --- | --- | --- |
-| [WireGuard](docs/profiles.md#wireguard) | **+ Add** or **Import .conf** | Multiple peers, split routes, IPv6 and handshake status |
-| [OpenVPN](docs/profiles.md#openvpn) | **+ Add** or **Import .ovpn** | PEM and PKCS#12, encrypted keys and [split DNS](docs/profiles.md#dns) |
-| [OpenConnect](docs/profiles.md#openconnect) | **+ Add gateway** | Passwords, MFA and browser sign-in on supported gateways |
+| [WireGuard](docs/profiles.md#wireguard) | **WireGuard** or **Import .conf** | Multiple peers, split routes, IPv6 and handshake status |
+| [OpenVPN](docs/profiles.md#openvpn) | **OpenVPN** or **Import .ovpn** | PEM and PKCS#12, encrypted keys and [split DNS](docs/profiles.md#dns) |
+| [OpenConnect](docs/profiles.md#openconnect) | **Other work VPN** | Passwords, MFA and browser sign-in on supported gateways |
 | [macOS VPN](docs/profiles.md#system-vpn) | Expand **macOS VPN** | Start and stop existing system services |
 
-OpenConnect supports AnyConnect, GlobalProtect, Fortinet, Pulse Secure, Juniper, F5 and Array. Sign-in options depend on the gateway and installed client.
+For **FortiClient / FortiGate**, choose **SSL VPN** to connect with OpenConnect. **IPsec VPN** opens a setup guide for FortiClient. Tunrook cannot establish FortiGate IPsec tunnels.
+
+Other work VPNs include AnyConnect, GlobalProtect, Pulse Secure, Juniper, F5 and Array. Sign-in options depend on the gateway and installed client.
 
 ## Quick start
 
@@ -50,9 +52,9 @@ The build produces a locally signed app. macOS asks for administrator approval w
 
 ## From the menu bar
 
-<img align="right" src="docs/images/gateway.png" width="365" alt="Add an OpenConnect gateway by entering its address and selecting a protocol">
+<img align="right" src="docs/images/setup.png" width="365" alt="New VPN offers FortiClient, other work VPNs, WireGuard, OpenVPN and file import">
 
-1. Choose **+ Add** to create a profile, import a file or add a gateway such as `vpn.example.com`.
+1. Choose **+ New VPN** to create a profile, import a file or add a gateway such as `vpn.example.com`.
 2. Choose **Connect**. If the gateway asks for credentials or an MFA code, enter them in the same window. **⌘V** pastes and **Esc** cancels.
 3. Press **⌘W** to hide the dashboard. Click the rook in the menu bar to see status, stop a tunnel or start another one.
 
@@ -63,7 +65,7 @@ The build produces a locally signed app. macOS asks for administrator approval w
 ## Where your data goes
 
 - **WireGuard and OpenVPN** profiles live in your macOS login Keychain. Removing a profile leaves the original files untouched.
-- **OpenConnect** saves the gateway address and protocol locally. Keep secrets out of gateway URLs. Tunrook does not save login passwords.
+- **OpenConnect** saves the gateway address, optional name and protocol locally. Keep secrets out of gateway URLs. Tunrook does not save login passwords.
 - **Tunnel helpers** run with administrator privileges. Use trusted local builds and Homebrew installations. Tunrook does not install a system-wide daemon.
 
 See the [profile guide](docs/profiles.md) for certificate paths, temporary files, DNS behavior and protocol limitations.

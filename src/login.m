@@ -231,8 +231,19 @@ void present_editor(NSString *title, NSView *body, NSView *focus, BOOL (^submit)
     if (!page || page.body != body)
         return;
     page.submit = submit;
+    page.heading.font = [NSFont systemFontOfSize:16 weight:NSFontWeightSemibold];
+    page.primary.bezelColor = [NSColor colorWithSRGBRed:0.21 green:0.5 blue:0.52 alpha:1];
+    for (NSView *v in page.subviews) {
+        if ([v isKindOfClass:NSButton.class] && v != page.primary) {
+            NSButton *back = (NSButton *)v;
+            back.title = @"Cancel";
+            back.bordered = NO;
+            back.frame = NSMakeRect(5, 9, 65, 30);
+            back.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+        }
+    }
     if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-        page.progress = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(16, 16, 16, 16)];
+        page.progress = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(78, 16, 16, 16)];
         page.progress.style = NSProgressIndicatorStyleSpinning;
         page.progress.controlSize = NSControlSizeSmall;
         page.progress.displayedWhenStopped = NO;

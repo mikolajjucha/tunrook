@@ -2,7 +2,10 @@
 
 // Each section is a small form in the existing dashboard. Field identifiers
 // are the schema shared with editor.rs, never user-supplied directives.
-@interface ProfileEditor : NSView
+static NSColor *tint(void) { return [NSColor colorWithSRGBRed:0.56 green:0.83 blue:0.80 alpha:1]; }
+
+@interface ProfileEditor : NSView <NSTextFieldDelegate>
+@property(nonatomic) BOOL fortinet;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSControl *> *fields;
 @property(nonatomic, strong) NSMutableArray<NSView *> *sections;
 @property(nonatomic, strong) NSSegmentedControl *tabs;
@@ -19,6 +22,7 @@ static NSMutableData *request;
     page_action(self, self.tabs && self.tabs.selectedSegment == 0 ? @"Next →" : @"Save profile");
 }
 - (void)selectSection:(NSSegmentedControl *)sender {
+    page_error(self, @"");
     [self updateAction];
     for (NSView *v in self.sections)
         v.hidden = v != self.sections[sender.selectedSegment];
@@ -42,15 +46,33 @@ static NSMutableData *request;
     self.section = v;
     self.y = v.bounds.size.height;
 }
+- (void)controlTextDidBeginEditing:(NSNotification *)note {
+    NSView *tile = [note.object superview];
+    tile.layer.borderColor = tint().CGColor;
+    tile.layer.borderWidth = 1;
+}
+- (void)controlTextDidEndEditing:(NSNotification *)note {
+    NSView *tile = [note.object superview];
+    tile.layer.borderWidth = 0;
+}
 - (void)row:(NSString *)label key:(NSString *)key control:(NSControl *)control {
-    self.y -= 38;
-    NSView *row = [[NSView alloc] initWithFrame:NSMakeRect(0, self.y, self.bounds.size.width, 38)];
+    BOOL input = [control isKindOfClass:NSTextField.class];
+    CGFloat height = input ? 48 : 34;
+    self.y -= height + 6;
+    NSView *row =
+        [[NSView alloc] initWithFrame:NSMakeRect(0, self.y, self.bounds.size.width, height)];
     row.autoresizingMask = NSViewWidthSizable;
+    row.wantsLayer = YES;
+    row.layer.backgroundColor =
+        [NSColor colorWithSRGBRed:0.164 green:0.17 blue:0.202 alpha:1].CGColor;
+    row.layer.cornerRadius = 8;
     NSTextField *caption = [NSTextField labelWithString:label];
-    caption.font = [NSFont systemFontOfSize:12];
-    caption.textColor = NSColor.secondaryLabelColor;
-    caption.frame = NSMakeRect(0, 10, 106, 18);
-    control.frame = NSMakeRect(108, 6, row.bounds.size.width - 108, 26);
+    caption.font = [NSFont systemFontOfSize:input ? 11 : 12 weight:NSFontWeightMedium];
+    caption.textColor = [NSColor colorWithSRGBRed:0.70 green:0.73 blue:0.80 alpha:1];
+    caption.frame =
+        input ? NSMakeRect(11, 26, row.bounds.size.width - 22, 16) : NSMakeRect(11, 8, 113, 18);
+    control.frame = input ? NSMakeRect(9, 4, row.bounds.size.width - 18, 21)
+                          : NSMakeRect(124, 4, row.bounds.size.width - 131, 26);
     control.autoresizingMask = NSViewWidthSizable;
     control.accessibilityLabel = label;
     control.identifier = key;
@@ -58,19 +80,26 @@ static NSMutableData *request;
     [row addSubview:control];
     [self.section addSubview:row];
     self.fields[key] = control;
-    if (!self.first)
+    if (input && !self.first)
         self.first = control;
 }
 - (void)field:(NSString *)label key:(NSString *)key hint:(NSString *)hint {
     BOOL secret = [key isEqual:@"PrivateKey"] || [key isEqual:@"PresharedKey"];
     NSTextField *field = secret ? [NSSecureTextField new] : [NSTextField new];
-    field.placeholderString = hint;
+    field.bezeled = NO;
+    field.drawsBackground = NO;
+    field.focusRingType = NSFocusRingTypeNone;
+    field.delegate = self;
+    field.placeholderAttributedString = [[NSAttributedString alloc]
+        initWithString:hint
+            attributes:@{NSForegroundColorAttributeName : [NSColor colorWithWhite:0.58 alpha:1]}];
     field.usesSingleLineMode = YES;
     field.font = [NSFont systemFontOfSize:13];
     [self row:label key:key control:field];
 }
 - (NSPopUpButton *)choice:(NSString *)label key:(NSString *)key values:(NSArray *)values {
     NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    popup.bordered = NO;
     [popup addItemsWithTitles:values];
     [self row:label key:key control:popup];
     return popup;
@@ -101,6 +130,8 @@ static NSMutableData *request;
     NSButton *pick = [NSButton buttonWithTitle:@"Choose file…"
                                         target:self
                                         action:@selector(choose:)];
+    pick.bordered = NO;
+    pick.contentTintColor = tint();
     pick.lineBreakMode = NSLineBreakByTruncatingMiddle;
     [self row:label key:key control:pick];
     NSRect rect = pick.frame;
@@ -110,7 +141,7 @@ static NSMutableData *request;
     clear.hidden = YES;
     clear.identifier = key;
     clear.accessibilityLabel = [@"Clear " stringByAppendingString:label];
-    clear.frame = NSMakeRect(NSMaxX(rect) + 4, 6, 27, 26);
+    clear.frame = NSMakeRect(NSMaxX(rect) + 4, 4, 27, 26);
     clear.autoresizingMask = NSViewMinXMargin;
     [pick.superview addSubview:clear];
 }
@@ -125,27 +156,32 @@ static NSMutableData *request;
 }
 - (void)wireguard {
     [self beginSection];
-    [self field:@"Profile" key:@"name" hint:@"Home lab"];
-    [self field:@"Address" key:@"Address" hint:@"10.0.0.2/32"];
+    [self field:@"Connection name" key:@"name" hint:@"Home lab"];
+    [self field:@"Device address · CIDR" key:@"Address" hint:@"10.0.0.2/32"];
     [self field:@"Private key" key:@"PrivateKey" hint:@"Device private key"];
     [self field:@"DNS" key:@"DNS" hint:@"Optional · 10.0.0.1"];
-    [self field:@"MTU" key:@"MTU" hint:@"Automatic"];
-    [self field:@"Listen port" key:@"ListenPort" hint:@"Automatic"];
-    [self note:@"Use the address and private key assigned to this Mac. Add the remote endpoint "
-               @"under Peer."];
+    [self note:@"Use the Address and PrivateKey from [Interface]. Next, enter the server details "
+               @"from [Peer]."];
     [self beginSection];
     [self field:@"Endpoint" key:@"Endpoint" hint:@"vpn.example.com:51820"];
-    [self field:@"Public key" key:@"PublicKey" hint:@"Peer public key"];
+    [self field:@"Public key" key:@"PublicKey" hint:@"Paste the server’s public key"];
     [self field:@"Allowed IPs" key:@"AllowedIPs" hint:@"10.0.0.0/24, fd00::/64"];
     [self field:@"Preshared key" key:@"PresharedKey" hint:@"Optional"];
-    [self field:@"Keepalive" key:@"PersistentKeepalive" hint:@"Seconds · optional"];
     [self note:@"Allowed IPs select the routes through this peer. For all traffic use 0.0.0.0/0, "
                @"::/0. Import a .conf file for multiple peers."];
+    [self beginSection];
+    [self field:@"MTU" key:@"MTU" hint:@"Automatic"];
+    [self field:@"Listen port" key:@"ListenPort" hint:@"Automatic"];
+    [self field:@"Keepalive" key:@"PersistentKeepalive" hint:@"Seconds · optional"];
+    [self note:@"Optional. Keep the defaults unless your VPN instructions specify these values."];
+}
+- (void)tlsChanged:(NSPopUpButton *)sender {
+    self.fields[@"tlsFile"].superview.hidden = sender.indexOfSelectedItem == 0;
 }
 - (void)openvpn {
     [self beginSection];
-    [self field:@"Profile" key:@"name" hint:@"Studio"];
-    [self field:@"Server" key:@"host" hint:@"vpn.example.com"];
+    [self field:@"Connection name" key:@"name" hint:@"Studio"];
+    [self field:@"Server address" key:@"host" hint:@"vpn.example.com"];
     [self field:@"Port" key:@"port" hint:@"1194"];
     self.fields[@"port"].stringValue = @"1194";
     [self choice:@"Transport" key:@"transport" values:@[ @"UDP", @"TCP" ]];
@@ -160,13 +196,16 @@ static NSMutableData *request;
     [self file:@"Client cert" key:@"cert"];
     [self file:@"Private key" key:@"key"];
     [self file:@"PKCS#12" key:@"pkcs12"];
-    [self choice:@"TLS protection"
-             key:@"tls"
-          values:@[
-              @"None", @"tls-auth · direction 1", @"tls-auth · direction 0", @"tls-crypt",
-              @"tls-crypt-v2"
-          ]];
+    NSPopUpButton *tls = [self choice:@"TLS protection"
+                                  key:@"tls"
+                               values:@[
+                                   @"None", @"tls-auth · direction 1", @"tls-auth · direction 0",
+                                   @"tls-crypt", @"tls-crypt-v2"
+                               ]];
     [self file:@"TLS key" key:@"tlsFile"];
+    tls.target = self;
+    tls.action = @selector(tlsChanged:);
+    [self tlsChanged:tls];
     [self note:@"Choose a client certificate and key together, or a PKCS#12 bundle. Files are "
                @"copied into Keychain."];
     [self beginSection];
@@ -178,47 +217,99 @@ static NSMutableData *request;
 }
 - (void)protocolChanged:(NSPopUpButton *)sender {
     self.hint.stringValue = @[
-        @"Enter the VPN hostname, optionally followed by a port or group path. Browser sign-in opens when requested.",
+        @"Use the server address from Cisco Secure Client. Sign in when you connect.",
         @"Use the GlobalProtect portal or gateway hostname. SAML opens inside Tunrook when requested.",
-        @"Use the FortiGate SSL VPN address and port, for example vpn.example.com:10443.",
-        @"Enter your Pulse Secure gateway. Select a realm when prompted during sign-in.",
+        @"", @"Enter your Pulse Secure gateway. Select a realm when prompted during sign-in.",
         @"Enter your Juniper Network Connect sign-in URL, including its path if needed.",
         @"Enter the F5 BIG-IP access portal URL supplied by your administrator.",
         @"Enter the Array Networks SSL VPN gateway and its optional port."
-    ][sender.indexOfSelectedItem];
+    ][sender.selectedItem.tag];
 }
 - (void)gateway {
     [self beginSection];
-    [self field:@"Gateway" key:@"gateway" hint:@"vpn.example.com:443/group"];
-    NSPopUpButton *protocol =
-        [self choice:@"Protocol"
-                 key:@"protocol"
-              values:@[
-                  @"Cisco AnyConnect", @"GlobalProtect", @"Fortinet FortiGate", @"Pulse Secure",
-                  @"Juniper Network Connect", @"F5 BIG-IP", @"Array Networks"
-              ]];
-    protocol.target = self;
-    protocol.action = @selector(protocolChanged:);
-    [self note:@""];
-    [self protocolChanged:protocol];
+    if (!self.fortinet) {
+        NSPopUpButton *protocol =
+            [self choice:@"VPN client"
+                     key:@"protocol"
+                  values:@[
+                      @"Cisco AnyConnect", @"GlobalProtect", @"Pulse Secure",
+                      @"Juniper Network Connect", @"F5 BIG-IP", @"Array Networks"
+                  ]];
+        // Protocol IDs follow PROTOCOLS in openconnect.rs. Fortinet has its own entry screen.
+        for (NSMenuItem *item in protocol.itemArray) {
+            NSInteger index = [protocol indexOfItem:item];
+            item.tag = index >= 2 ? index + 1 : index;
+        }
+        protocol.target = self;
+        protocol.action = @selector(protocolChanged:);
+    }
+    [self field:@"Remote gateway"
+            key:@"gateway"
+           hint:self.fortinet ? @"vpn.example.com:10443"
+                              : @"vpn.example.com or vpn.example.com/group"];
+    [self field:@"Connection name · optional" key:@"name" hint:@"Work"];
+    if (self.fortinet) {
+        [self note:@"SSL VPN only. Include the port after a colon if your instructions specify "
+                   @"one. For IPsec, select Cancel and choose IPsec VPN."];
+    } else {
+        [self note:@""];
+        [self protocolChanged:(NSPopUpButton *)self.fields[@"protocol"]];
+    }
+}
+- (BOOL)checkRequired {
+    NSArray *keys =
+        self.fields[@"gateway"] ? @[ @"gateway" ]
+        : self.fields[@"host"]
+            ? @[ @"name", @"host", @"port" ]
+            : @[ @"name", @"Address", @"PrivateKey", @"Endpoint", @"PublicKey", @"AllowedIPs" ];
+    for (NSString *key in keys) {
+        NSControl *field = self.fields[key];
+        if (self.tabs && self.tabs.selectedSegment == 0 && ![field isDescendantOf:self.sections[0]])
+            continue;
+        if (![field.stringValue
+                 stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+                 .length) {
+            for (NSUInteger i = 0; i < self.sections.count; i++) {
+                if (self.tabs && [field isDescendantOf:self.sections[i]]) {
+                    self.tabs.selectedSegment = i;
+                    [self selectSection:self.tabs];
+                }
+            }
+            [self.window makeFirstResponder:field];
+            page_error(self, [NSString stringWithFormat:@"Enter %@ to continue.",
+                                                        field.accessibilityLabel.lowercaseString]);
+            [self updateAction];
+            return NO;
+        }
+    }
+    return YES;
 }
 - (BOOL)submit {
+    if (![self checkRequired])
+        return NO;
     if (self.tabs && self.tabs.selectedSegment == 0) {
         self.tabs.selectedSegment = 1;
         [self selectSection:self.tabs];
         return NO;
     }
     NSMutableDictionary *values = [NSMutableDictionary dictionary];
+    if (self.fortinet)
+        values[@"protocol"] = @"2";
     for (NSString *key in self.fields) {
         NSControl *control = self.fields[key];
         if ([control isKindOfClass:NSPopUpButton.class]) {
-            values[key] = @([(NSPopUpButton *)control indexOfSelectedItem]).stringValue;
+            NSPopUpButton *popup = (NSPopUpButton *)control;
+            values[key] =
+                @([key isEqual:@"protocol"] ? popup.selectedItem.tag : popup.indexOfSelectedItem)
+                    .stringValue;
         } else if ([control isKindOfClass:NSButton.class]) {
             values[key] = control.toolTip ?: @"";
         } else
             values[key] = control.stringValue;
         control.enabled = NO;
     }
+    if (self.fields[@"tlsFile"].superview.hidden)
+        [values removeObjectForKey:@"tlsFile"];
     self.tabs.enabled = NO;
     request = [[NSJSONSerialization dataWithJSONObject:values options:0 error:nil] mutableCopy];
     return YES;
@@ -227,12 +318,17 @@ static NSMutableData *request;
 
 void show_editor(int kind) {
     request = nil;
-    editor = [[ProfileEditor alloc] initWithFrame:NSMakeRect(0, 0, 358, kind == 2 ? 132 : 330)];
+    editor = [[ProfileEditor alloc] initWithFrame:NSMakeRect(0, 0, 358,
+                                                             kind == 3   ? 174
+                                                             : kind == 2 ? 208
+                                                             : kind == 0 ? 316
+                                                                         : 338)];
     editor.fields = [NSMutableDictionary dictionary];
     editor.sections = [NSMutableArray array];
-    if (kind != 2) {
-        NSArray *labels =
-            kind == 0 ? @[ @"Interface", @"Peer" ] : @[ @"Server", @"Identity", @"DNS" ];
+    editor.fortinet = kind == 3;
+    if (kind < 2) {
+        NSArray *labels = kind == 0 ? @[ @"This Mac", @"Peer", @"Advanced" ]
+                                    : @[ @"Server", @"Identity", @"DNS" ];
         editor.tabs =
             [NSSegmentedControl segmentedControlWithLabels:labels
                                               trackingMode:NSSegmentSwitchTrackingSelectOne
@@ -250,8 +346,8 @@ void show_editor(int kind) {
     else
         [editor gateway];
     present_editor(
-        @[ @"Add WireGuard profile", @"Add OpenVPN profile", @"Add OpenConnect gateway" ][kind],
-        editor, editor.first,
+        @[ @"WireGuard", @"OpenVPN", @"Work VPN", @"FortiGate · SSL VPN" ][kind], editor,
+        editor.first,
         ^BOOL {
           return [editor submit];
         },

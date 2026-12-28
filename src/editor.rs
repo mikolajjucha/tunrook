@@ -16,8 +16,8 @@ unsafe extern "C" {
     fn editor_reply(error: *const c_char);
 }
 
-pub async fn edit(kind: Option<Kind>, cx: &AsyncApp) -> Option<Target> {
-    unsafe { show_editor(kind.map_or(2, |k| k as i32)) };
+pub async fn edit(kind: Option<Kind>, fortinet: bool, cx: &AsyncApp) -> Option<Target> {
+    unsafe { show_editor(kind.map_or(if fortinet { 3 } else { 2 }, |k| k as i32)) };
     loop {
         cx.background_executor()
             .timer(std::time::Duration::from_millis(70))
@@ -212,14 +212,19 @@ fn save(kind: Option<Kind>, data: &[u8]) -> Result<Target, String> {
         };
         Ok(Target::Imported(kind, kind.store(name, &config)?))
     } else {
-        let gateway = openconnect::parse_form(&format!(
+        let mut gateway = openconnect::parse_form(&format!(
             "{}\n{}",
             fields.get("protocol"),
             fields.get("gateway")
         ))?
         .ok_or("Enter a gateway.")?;
+        let name = fields.get("name");
+        if name.len() > 180 {
+            return Err("Use a shorter connection name.".into());
+        }
+        gateway.name = name.to_owned();
         let mut rows = openconnect::load().map_err(|_| "Could not read saved gateways.")?;
-        if rows.contains(&gateway) {
+        if rows.iter().any(|g| g.same_endpoint(&gateway)) {
             return Err("This gateway is already saved.".into());
         }
         rows.push(gateway.clone());

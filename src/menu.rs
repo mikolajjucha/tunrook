@@ -124,7 +124,7 @@ impl Dashboard {
                 .iter()
                 .map(|g| {
                     (
-                        format!("{} · {}", g.address, g.label()),
+                        format!("{} · {}", g.display_name(), g.label()),
                         Target::OpenConnect(g.clone()),
                     )
                 })

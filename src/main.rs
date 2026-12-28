@@ -1,4 +1,6 @@
 mod editor;
+mod setup;
+use setup::Setup;
 mod menu;
 mod openvpn;
 mod ovpn_config;
@@ -20,6 +22,7 @@ struct Dashboard {
     menu: menu::Menu,
     wg: Vec<String>,
     ovpn: Vec<String>,
+    setup: Setup,
     show_system: bool,
     gateways: Vec<openconnect::Gateway>,
     session: Option<session::Session>,
@@ -54,12 +57,19 @@ impl Dashboard {
         if self.session.is_some() || self.editing {
             return;
         }
+        if kind.is_none() && self.unreadable {
+            self.error = Some("Cannot read saved gateways.".into());
+            cx.notify();
+            return;
+        }
+        let fortinet = self.setup == Setup::Fortinet;
         self.editing = true;
         cx.spawn(async move |this, cx| {
-            let result = editor::edit(kind, cx).await;
+            let result = editor::edit(kind, fortinet, cx).await;
             let _ = this.update(cx, |view, cx| {
                 view.editing = false;
                 if let Some(target) = result {
+                    view.setup = Setup::Connections;
                     view.error = None;
                     match target {
                         Target::Imported(kind, name) => {
@@ -121,6 +131,7 @@ impl Dashboard {
                 v.editing = false;
                 match result {
                     Ok(Some(name)) => {
+                        v.setup = Setup::Connections;
                         v.imported(kind).push(name);
                         v.imported(kind).sort();
                         v.error = None;
@@ -139,10 +150,10 @@ impl Dashboard {
             return;
         }
         let (name, imported) = match &target {
-            Target::Imported(_, name) => (name, true),
-            Target::OpenConnect(g) => (&g.address, false),
+            Target::Imported(_, name) => (name.as_str(), true),
+            Target::OpenConnect(g) => (g.display_name(), false),
         };
-        let Ok(name) = std::ffi::CString::new(name.as_str()) else {
+        let Ok(name) = std::ffi::CString::new(name) else {
             return;
         };
         self.editing = true;
@@ -179,8 +190,14 @@ impl Dashboard {
     fn tunnel(&self, idx: usize, target: Target, cx: &mut Context<Self>) -> Div {
         let active = self.session.as_ref().filter(|s| s.gateway == target);
         let (name, protocol) = match &target {
-            Target::Imported(_, name) => (name.clone(), ""),
-            Target::OpenConnect(g) => (g.address.clone(), g.label()),
+            Target::Imported(kind, name) => (
+                name.clone(),
+                match kind {
+                    Kind::WireGuard => "WireGuard",
+                    Kind::OpenVpn => "OpenVPN",
+                },
+            ),
+            Target::OpenConnect(g) => (g.display_name().to_owned(), g.label()),
         };
         let dot = match active.map(|s| s.status) {
             Some(
@@ -287,6 +304,13 @@ impl Dashboard {
             Ok(rows) => view.gateways = rows,
             Err(_) => view.unreadable = true,
         }
+        if view.wg.is_empty()
+            && view.ovpn.is_empty()
+            && view.gateways.is_empty()
+            && !view.unreadable
+        {
+            view.setup = Setup::Choose;
+        }
         view.refresh(None, cx);
         cx.spawn(async move |this, cx| {
             let mut tick = 0;
@@ -361,7 +385,10 @@ fn action(id: impl Into<ElementId>, label: &'static str, color: u32) -> Stateful
         .px(px(6.))
         .rounded(px(5.))
         .when(
-            matches!(label, "Connect" | "Stop" | "+ Add" | "+ Add gateway"),
+            matches!(
+                label,
+                "Connect" | "Stop" | "+ New VPN" | "Open FortiClient ↗"
+            ),
             |s| s.bg(rgb(color).opacity(0.09)),
         )
         .cursor_pointer()
@@ -454,52 +481,31 @@ impl Render for Dashboard {
             .min_h_0()
             .overflow_y_scroll()
             .child(
-                heading("WireGuard").child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .child(
-                            action("import", "Import .conf", MUTED)
-                                .on_click(cx.listener(|v, _, _, cx| v.import(Kind::WireGuard, cx))),
-                        )
-                        .child(
-                            action("add-conf", "+ Add", BLUE)
-                                .when(self.session.is_some(), |s| s.opacity(0.45))
-                                .when(self.session.is_none(), |s| {
-                                    s.on_click(
-                                        cx.listener(|v, _, _, cx| {
-                                            v.edit(Some(Kind::WireGuard), cx)
-                                        }),
-                                    )
-                                }),
-                        ),
+                heading("Connections").child(
+                    action("new", "+ New VPN", BLUE)
+                        .when(self.session.is_some(), |s| s.opacity(0.45))
+                        .when(self.session.is_none(), |s| {
+                            s.on_click(cx.listener(|v, _, _, cx| {
+                                v.setup = Setup::Choose;
+                                v.error = None;
+                                cx.notify();
+                            }))
+                        }),
                 ),
             );
+        if self.wg.is_empty() && self.ovpn.is_empty() && self.gateways.is_empty() {
+            list = list.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_color(rgb(MUTED))
+                    .text_size(px(12.))
+                    .child("Choose New VPN to add a server or import a file."),
+            );
+        }
         for (i, name) in self.wg.iter().enumerate() {
             list = list.child(self.tunnel(i, Target::Imported(Kind::WireGuard, name.clone()), cx));
         }
-        list = list.child(
-            heading("OpenVPN").child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(
-                        action("ovpn-import", "Import .ovpn", MUTED)
-                            .on_click(cx.listener(|v, _, _, cx| v.import(Kind::OpenVpn, cx))),
-                    )
-                    .child(
-                        action("add-ovpn", "+ Add", BLUE)
-                            .when(self.session.is_some(), |s| s.opacity(0.45))
-                            .when(self.session.is_none(), |s| {
-                                s.on_click(
-                                    cx.listener(|v, _, _, cx| v.edit(Some(Kind::OpenVpn), cx)),
-                                )
-                            }),
-                    ),
-            ),
-        );
         for (i, name) in self.ovpn.iter().enumerate() {
             list = list.child(self.tunnel(
                 i + self.wg.len(),
@@ -507,17 +513,6 @@ impl Render for Dashboard {
                 cx,
             ));
         }
-        list = list.child(
-            heading("OpenConnect").child(
-                action("new", "+ Add gateway", BLUE)
-                    .when(self.unreadable || self.session.is_some(), |s| {
-                        s.opacity(0.45)
-                    })
-                    .when(!self.unreadable && self.session.is_none(), |s| {
-                        s.on_click(cx.listener(|v, _, _, cx| v.edit(None, cx)))
-                    }),
-            ),
-        );
         if self.unreadable {
             list = list.child(
                 div()
@@ -606,7 +601,13 @@ impl Render for Dashboard {
             .bg(rgb(BG))
             .text_color(rgb(0xdcdfe6))
             .text_size(px(13.))
-            .child(list);
+            .child(
+                if self.setup != Setup::Connections && self.session.is_none() {
+                    self.setup_page(cx)
+                } else {
+                    list
+                },
+            );
         if let Some(error) = self.error.clone() {
             panel = panel.child(
                 div()
@@ -661,7 +662,7 @@ fn main() {
     app.on_reopen(|_| menu::show());
     app.run(|cx| {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
-        let bounds = Bounds::centered(None, size(px(390.), px(205.)), cx);
+        let bounds = Bounds::centered(None, size(px(390.), px(292.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
