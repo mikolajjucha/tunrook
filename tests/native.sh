@@ -6,3 +6,5 @@ clang -fobjc-arc tests/auth.m src/sso.m -framework AppKit -framework WebKit $(pk
 clang -fobjc-arc tests/sso.m -framework AppKit -framework WebKit $(pkg-config --cflags --libs openconnect) -o target/sso-test
 target/auth-test
 target/sso-test
+clang -fobjc-arc tests/dns.m -framework Foundation -framework SystemConfiguration -o target/dns-test
+target/dns-test

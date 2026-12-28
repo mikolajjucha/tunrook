@@ -6,11 +6,32 @@ A desktop VPN client for macOS built in Rust with [GPUI](https://www.gpui.rs/).
 
 ### OpenVPN
 
-Install the client with `brew install openvpn`. Choose **Import .ovpn** and select a trusted, self-contained UTF-8 client profile (up to 256 KB). Tunrook saves the configuration in the macOS login Keychain under its filename without the extension. **×** removes the saved copy. WireGuard and OpenVPN can use the same name.
+Install OpenVPN with `brew install openvpn`. Choose **Import .ovpn** and select a trusted UTF-8 client profile. The filename becomes the profile name. **×** removes the saved copy from the macOS login Keychain. WireGuard and OpenVPN can use the same name.
 
-- Use `client`, `dev tun`, a `remote` and an inline `<ca>`. Supported blocks include paired `<cert>` and `<key>`, plus `<tls-auth>`, `<tls-crypt>` and `<tls-crypt-v2>`. Tunrook requires the server certificate role. OpenVPN validates certificate contents at connection time.
-- **Connect** requests macOS authorization. A helper checks the profile again and passes it to Homebrew OpenVPN via stdin. For `auth-user-pass` without a filename or an encrypted private key, enter credentials in the native sheet. Login credentials are not saved. **Stop** ends the client.
-- External files, TAP, custom scripts, plugins and unrecognized directives are rejected. Separate MFA challenges and OpenVPN browser login are unsupported. Windows DNS flags are ignored. Tunrook does not apply OpenVPN DNS settings to macOS, so queries may still use the existing resolver.
+#### Certificates and keys
+
+Use `client`, `dev tun`, a `remote` and a CA certificate or PKCS#12 bundle. Inline blocks and external files can be mixed. For example, a profile can reference these files relative to the selected `.ovpn` file.
+
+```text
+ca "certs/Company CA.crt"
+cert certs/client.crt
+key certs/client.key
+tls-auth ta.key 1
+```
+
+- Keep files in the profile directory or its subdirectories. Quote names containing spaces. Absolute paths must stay inside the profile directory. Symlinks and `..` are rejected.
+- Use PEM certificates and keys, or `pkcs12 client.p12` in place of the certificate/key pair. External `tls-crypt` and `tls-crypt-v2` keys are supported too.
+- Tunrook embeds the files during import, before requesting administrator access. The combined profile must fit in 256 KB. Originals are untouched. Remove and reimport to pick up renewed certificates.
+- **Connect** requests macOS authorization. A helper checks the self-contained profile again and passes it to Homebrew OpenVPN via stdin. OpenVPN verifies certificate contents and the server role. For `auth-user-pass` without a filename or an encrypted private key, enter credentials in the native sheet. Login credentials are not saved.
+- Credential files, TAP, custom scripts, plugins and unrecognized directives are rejected. Separate MFA challenges and OpenVPN browser login are unsupported.
+
+#### DNS
+
+Tunrook uses the DNS options OpenVPN delivers from the profile and server through its fixed up hook. It supports IPv4 and IPv6 servers, `dhcp-option DNS`, `DNS6`, `DOMAIN` and `DOMAIN-SEARCH`, plus `dns server 1 address 10.0.0.53` and `dns search-domains corp.example` on recent OpenVPN versions. OpenVPN determines which pushed options apply.
+
+**Connected · VPN DNS** means macOS accepted a temporary default resolver for this session. Search domains expand short names. They do not limit the resolver to those domains. More specific system resolvers and apps using their own DNS may bypass it. Split DNS rules, encrypted DNS directives and Windows DNS blocking are unsupported.
+
+Without DNS servers, existing settings stay in use. If the helper cannot install the supplied resolver, it stops OpenVPN. The temporary registration is released on **Stop**, reconnect or helper exit. Tunrook does not edit persistent network service settings.
 
 ### WireGuard
 
@@ -67,7 +88,7 @@ open target/Tunrook.app
 
 ## Tests
 
-`cargo test --locked` uses synthetic service rows. To also read the local VPN service list, check the installed OpenConnect binary and test Homebrew OpenVPN against a loopback address up to the login prompt and round-trip temporary synthetic Keychain items, run `cargo test --locked -- --include-ignored`. Neither command establishes a VPN tunnel.
+`cargo test --locked` uses synthetic service rows. To also read the local VPN service list, check the installed OpenConnect binary and test Homebrew OpenVPN against a loopback address up to the login prompt and round-trip temporary synthetic Keychain items, run `cargo test --locked -- --include-ignored`. The optional tests also generate disposable PEM and PKCS#12 files and exercise the DNS hook on a null device. Neither command establishes a VPN tunnel or changes macOS DNS.
 
 To test the AppKit login sheet and the tunnel supervisor with synthetic input, run:
 
@@ -76,7 +97,7 @@ To test the AppKit login sheet and the tunnel supervisor with synthetic input, r
 python3 tests/tunnel.py
 ```
 
-The native tests use dummy form values, a stub browser launcher, synthetic GlobalProtect responses and an isolated WebKit window with local HTML. They do not authenticate with a real identity provider. The supervisor test replaces OpenConnect with a local child process. Neither requires administrator privileges. Regenerate the icon with `./scripts/icon.sh`.
+The native DNS test intercepts the Dynamic Store write. The other native tests use dummy form values, a stub browser launcher, synthetic GlobalProtect responses and an isolated WebKit window with local HTML. They do not authenticate with a real identity provider. The supervisor test replaces OpenConnect with a local child process. Neither requires administrator privileges. Regenerate the icon with `./scripts/icon.sh`.
 
 Please use synthetic profiles in issues and tests.
 

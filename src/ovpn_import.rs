@@ -1,0 +1,194 @@
+// Resolve references only in the unprivileged importer. The privileged helper
+// still accepts exclusively self-contained profiles.
+use crate::ovpn_config::{LIMIT, parse};
+use base64::prelude::*;
+use std::{
+    fs::OpenOptions,
+    io::Read,
+    os::unix::fs::OpenOptionsExt,
+    path::{Component, Path},
+};
+use zeroize::Zeroizing;
+
+fn reference(args: &str) -> Result<(&str, Option<&str>), String> {
+    let bad = "Invalid certificate path. Quote filenames containing spaces.";
+    let args = args.trim_start();
+    let (name, rest) = if let Some(q @ ('"' | '\'')) = args.chars().next() {
+        let (name, rest) = args[1..].split_once(q).ok_or(bad)?;
+        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+            return Err(bad.into());
+        }
+        (name, rest)
+    } else {
+        args.split_once(char::is_whitespace).unwrap_or((args, ""))
+    };
+    let mut tail = rest
+        .split_ascii_whitespace()
+        .take_while(|v| !v.starts_with(['#', ';']));
+    let direction = tail.next();
+    if name.is_empty() || name.contains(['\\', '\0']) || tail.next().is_some() {
+        return Err(bad.into());
+    }
+    Ok((name, direction))
+}
+
+fn load(base: &Path, name: &str, tag: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+    let path = Path::new(name);
+    let outside =
+        "Keep certificates and keys beside the .ovpn file or in a subfolder. No links or '..'.";
+    let rel = if path.is_absolute() {
+        path.strip_prefix(base).map_err(|_| outside)?
+    } else {
+        path
+    };
+    if rel
+        .components()
+        .any(|c| !matches!(c, Component::CurDir | Component::Normal(_)))
+    {
+        return Err(outside.into());
+    }
+    let error = || format!("Cannot read {tag} file. Check its location and permissions.");
+    let dir = base.canonicalize().map_err(|_| error())?;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
+        .open(dir.join(rel))
+        .map_err(|_| error())?;
+    let meta = file.metadata().map_err(|_| error())?;
+    if !meta.is_file() || meta.len() > LIMIT as u64 {
+        return Err(error());
+    }
+    let mut data = Zeroizing::new(Vec::with_capacity(meta.len() as usize + 1));
+    file.take(LIMIT as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(|_| error())?;
+    if data.is_empty() || data.len() > LIMIT {
+        return Err(error());
+    }
+    Ok(data)
+}
+
+pub fn import(path: &Path, input: &str) -> Result<Zeroizing<String>, String> {
+    let base = path.parent().ok_or("Missing profile folder.")?;
+    let mut out = Zeroizing::new(String::with_capacity(LIMIT));
+    let mut closing = None;
+    for raw in input.trim_start_matches('\u{feff}').lines() {
+        let line = raw.trim();
+        let tag = line.split_ascii_whitespace().next().unwrap_or("");
+        if let Some(end) = &closing {
+            if line == end {
+                closing = None;
+            }
+        } else if let Some(name) = line.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
+            closing = Some(format!("</{name}>"));
+        } else if matches!(
+            tag,
+            "ca" | "cert" | "key" | "tls-auth" | "tls-crypt" | "tls-crypt-v2" | "pkcs12"
+        ) {
+            let (name, direction) = reference(&line[tag.len()..])?;
+            if let Some(d) = direction {
+                if tag != "tls-auth" || !matches!(d, "0" | "1") {
+                    return Err("Invalid external key option.".into());
+                }
+                out.push_str(&format!("key-direction {d}\n"));
+            }
+            let bytes = load(base, name, tag)?;
+            out.push_str(&format!("<{tag}>\n"));
+            if tag == "pkcs12" {
+                if bytes.first() != Some(&0x30) {
+                    return Err("Expected a binary PKCS#12 file.".into());
+                }
+                for chunk in bytes.chunks(48) {
+                    BASE64_STANDARD.encode_string(chunk, &mut out);
+                    out.push('\n');
+                }
+            } else {
+                let pem =
+                    std::str::from_utf8(&bytes).map_err(|_| "Expected PEM or OpenVPN key text.")?;
+                if pem.contains(['<', '>', '\0']) {
+                    return Err("Invalid certificate or key contents.".into());
+                }
+                out.push_str(pem.trim());
+                out.push('\n');
+            }
+            out.push_str(&format!("</{tag}>\n"));
+            if out.len() > LIMIT {
+                return Err("Combined profile exceeds 256 KB.".into());
+            }
+            continue;
+        }
+        out.push_str(raw);
+        out.push('\n');
+    }
+    parse(&out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::symlink};
+    const CLIENT: &str = "client\ndev tun\nremote vpn.invalid\n";
+    const CA: &str = "-----BEGIN CERTIFICATE-----\nZXhhbXBsZQ==\n-----END CERTIFICATE-----";
+    #[test]
+    fn imports_files_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("test.ovpn");
+        fs::create_dir(root.join("keys")).unwrap();
+        fs::write(root.join("keys/ca one.crt"), CA).unwrap();
+        fs::write(
+            root.join("client.key"),
+            "-----BEGIN ENCRYPTED PRIVATE KEY-----\nYWJj\n-----END ENCRYPTED PRIVATE KEY-----",
+        )
+        .unwrap();
+        fs::write(
+            root.join("ta.key"),
+            "-----BEGIN OpenVPN Static key V1-----\n1234\n-----END OpenVPN Static key V1-----",
+        )
+        .unwrap();
+        let input = format!(
+            "{CLIENT}ca \"keys/ca one.crt\" # test\n<cert>\n{CA}\n</cert>\nkey ./client.key\ntls-auth ta.key 1"
+        );
+        let config = import(&path, &input).unwrap();
+        drop(dir);
+        assert!(config.contains("key-direction 1") && !config.contains("client.key"));
+        assert!(parse(&config).unwrap() == config);
+        assert!(parse(&input).is_err());
+    }
+    #[test]
+    fn blocks_external_access_and_injected_directives() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("test.ovpn");
+        fs::write(root.join("ca.crt"), CA).unwrap();
+        symlink(root.join("ca.crt"), root.join("link")).unwrap();
+        symlink(root, root.join("sub")).unwrap();
+        fs::write(
+            root.join("bad"),
+            format!("{CA}\n</ca>\nremote other.invalid\n<cert>"),
+        )
+        .unwrap();
+        for name in [
+            "link",
+            "sub/ca.crt",
+            "../ca.crt",
+            "/etc/ssl/cert.pem",
+            "bad",
+            "missing",
+            "ca.crt extra",
+        ] {
+            assert!(import(&path, &format!("{CLIENT}ca {name}")).is_err());
+        }
+    }
+    #[test]
+    fn imports_binary_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("client.p12"), [0x30, 1, 0]).unwrap();
+        let config = import(
+            &dir.path().join("test.ovpn"),
+            &format!("{CLIENT}pkcs12 client.p12"),
+        )
+        .unwrap();
+        assert!(config.contains("<pkcs12>\nMAEA\n</pkcs12>"));
+    }
+}

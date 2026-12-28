@@ -1,7 +1,10 @@
 // The management interface stays in a private helper directory. The GUI can
 // supply a profile and respond to credential prompts, never issue commands.
+#[path = "../ovpn_dns.rs"]
+mod dns;
 #[path = "../ovpn_config.rs"]
 mod ovpn_config;
+use std::os::unix::net::UnixDatagram;
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     os::{
@@ -75,7 +78,15 @@ impl Drop for Client {
     }
 }
 
-fn supervise(ui: &mut UnixStream, mut mgmt: UnixStream) -> io::Result<()> {
+fn supervise(ui: &mut UnixStream, mgmt: UnixStream, dns_socket: UnixDatagram) -> io::Result<()> {
+    supervise_with(ui, mgmt, || dns::activate(&dns_socket))
+}
+fn supervise_with<T>(
+    ui: &mut UnixStream,
+    mut mgmt: UnixStream,
+    mut activate: impl FnMut() -> io::Result<Option<T>>,
+) -> io::Result<()> {
+    let mut resolver = None;
     mgmt.set_nonblocking(false)?;
     let (tx, rx) = mpsc::sync_channel(16);
     let read = mgmt.try_clone()?;
@@ -119,8 +130,21 @@ fn supervise(ui: &mut UnixStream, mut mgmt: UnixStream) -> io::Result<()> {
             .and_then(|s| s.split(',').nth(1))
         {
             match state {
-                "CONNECTED" => ui.write_all(b"C")?,
-                "RECONNECTING" => ui.write_all(b"R")?,
+                "CONNECTED" => {
+                    drop(resolver.take());
+                    resolver = match activate() {
+                        Ok(session) => session,
+                        Err(err) => {
+                            ui.write_all(b"N")?;
+                            return Err(err);
+                        }
+                    };
+                    ui.write_all(if resolver.is_some() { b"S" } else { b"C" })?;
+                }
+                "RECONNECTING" => {
+                    drop(resolver.take());
+                    ui.write_all(b"R")?;
+                }
                 "EXITING" => return Err(io::ErrorKind::ConnectionAborted.into()),
                 _ => {}
             }
@@ -139,6 +163,15 @@ fn run(ui: &mut UnixStream, exe: &str) -> io::Result<()> {
         .prefix("tunrook-ovpn-")
         .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")?;
+    let callback = dir.path().join("up");
+    std::os::unix::fs::symlink(std::env::current_exe()?, &callback)?;
+    let dns_path = dir.path().join("dns");
+    let dns_socket = UnixDatagram::bind(&dns_path)?;
+    let hook = format!(
+        "{} --capture-dns {}",
+        callback.display(),
+        dns_path.display()
+    );
     let socket = dir.path().join("management");
     let listener = UnixListener::bind(&socket)?;
     listener.set_nonblocking(true)?;
@@ -156,7 +189,10 @@ fn run(ui: &mut UnixStream, exe: &str) -> io::Result<()> {
                 "--management-query-passwords",
                 "--auth-nocache",
                 "--script-security",
-                "1",
+                "2",
+                "--up",
+                &hook,
+                "--up-restart",
                 "--verb",
                 "3",
             ])
@@ -181,7 +217,7 @@ fn run(ui: &mut UnixStream, exe: &str) -> io::Result<()> {
             return Err(io::ErrorKind::ConnectionAborted.into());
         }
         match listener.accept() {
-            Ok((mgmt, _)) => return supervise(ui, mgmt),
+            Ok((mgmt, _)) => return supervise(ui, mgmt, dns_socket),
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(60))
             }
@@ -193,6 +229,15 @@ fn main() {
     let Some(path) = std::env::args_os().nth(1) else {
         return;
     };
+    if path == "--capture-dns" {
+        let Some(socket) = std::env::args_os().nth(2) else {
+            std::process::exit(1);
+        };
+        if dns::capture(std::path::Path::new(&socket)).is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
     let Ok(mut ui) = UnixStream::connect(path) else {
         return;
     };
@@ -216,10 +261,55 @@ mod tests {
         (a, b)
     }
     #[test]
+    fn dns_lifetime_follows_connected_state() {
+        use std::sync::Arc;
+        for stop in [true, false] {
+            let (mut ui, mut helper) = pair();
+            let (mut server, mgmt) = pair();
+            let token = Arc::new(());
+            let weak = Arc::downgrade(&token);
+            let worker =
+                thread::spawn(move || supervise_with(&mut helper, mgmt, || Ok(weak.upgrade())));
+            for (state, event, refs) in [
+                ("CONNECTED", b'S', 2),
+                ("RECONNECTING", b'R', 1),
+                ("CONNECTED", b'S', 2),
+            ] {
+                writeln!(server, ">STATE:1,{state},").unwrap();
+                let mut code = [0];
+                ui.read_exact(&mut code).unwrap();
+                assert_eq!(code, [event]);
+                assert_eq!(Arc::strong_count(&token), refs);
+            }
+            if stop {
+                drop(ui);
+            } else {
+                drop(server);
+            }
+            assert_eq!(worker.join().unwrap().is_ok(), stop);
+            assert_eq!(Arc::strong_count(&token), 1);
+        }
+    }
+    #[test]
+    fn dns_failure_prevents_connected_status() {
+        let (mut ui, mut helper) = pair();
+        let (mut server, mgmt) = pair();
+        let worker = thread::spawn(move || {
+            supervise_with::<()>(&mut helper, mgmt, || Err(io::Error::other("denied")))
+        });
+        writeln!(server, ">STATE:1,CONNECTED,SUCCESS").unwrap();
+        let mut code = [0];
+        ui.read_exact(&mut code).unwrap();
+        assert_eq!(&code, b"N");
+        assert!(worker.join().unwrap().is_err());
+    }
+    #[test]
     fn management_conversation() {
         let (mut ui, mut helper) = pair();
         let (mut server, mgmt) = pair();
-        let worker = thread::spawn(move || supervise(&mut helper, mgmt));
+        let (sender, socket) = UnixDatagram::pair().unwrap();
+        sender.send(br#"{"servers":[],"domains":[]}"#).unwrap();
+        let worker = thread::spawn(move || supervise(&mut helper, mgmt, socket));
         server
             .write_all(b">PASSWORD:Need 'Auth' username/password\r\n")
             .unwrap();

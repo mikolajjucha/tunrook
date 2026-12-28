@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 use zeroize::Zeroizing;
+pub const CONNECTED_DNS: &str = "Connected · VPN DNS";
 unsafe extern "C" {
     fn ovpn_prompt(
         profile: *const c_char,
@@ -75,12 +76,18 @@ pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -
         let status = match stream.read(&mut event) {
             Ok(1) => match event[0] {
                 b'C' => "Connected",
+                b'S' => CONNECTED_DNS,
                 b'R' => "Reconnecting…",
                 b'A' | b'K' => {
                     if stopping || !prompt(&mut stream, &name, event[0] == b'A')? {
                         return Ok(());
                     }
                     "Authenticating…"
+                }
+                b'N' => {
+                    return Err(io::Error::other(
+                        "Could not apply VPN DNS. OpenVPN stopped.",
+                    ));
                 }
                 b'F' => {
                     return Err(io::Error::other(

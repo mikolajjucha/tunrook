@@ -1,5 +1,6 @@
 mod openvpn;
 mod ovpn_config;
+mod ovpn_import;
 mod profiles;
 use profiles::Kind;
 mod session;
@@ -182,7 +183,7 @@ impl Dashboard {
             Target::OpenConnect(g) => (g.address.clone(), g.label()),
         };
         let dot = match active.map(|s| s.status) {
-            Some("Connected" | "Recent handshake") => GREEN,
+            Some("Connected" | openvpn::CONNECTED_DNS | "Recent handshake") => GREEN,
             Some(_) => AMBER,
             None => IDLE,
         };

@@ -86,7 +86,7 @@ impl Kind {
             .map_err(|_| "Cannot read configuration as UTF-8.")?;
         let config = match self {
             Self::WireGuard => wg_config::parse(&data)?,
-            Self::OpenVpn => ovpn_config::parse(&data)?,
+            Self::OpenVpn => crate::ovpn_import::import(path, &data)?,
         };
         check(unsafe { profile_add(self, account.as_ptr(), config.as_ptr(), config.len()) })?;
         Ok(name.into())
@@ -144,9 +144,13 @@ mod tests {
         let kind = Kind::WireGuard;
         let imported = kind.import(&path).unwrap();
         let ovpn = path.with_extension("ovpn");
-        std::fs::write(&ovpn, ovpn_config::tests::SAMPLE).unwrap();
+        let (head, block) = ovpn_config::tests::SAMPLE.split_once("<ca>").unwrap();
+        let ca = dir.path().join("test.crt");
+        std::fs::write(&ca, block.split_once("</ca>").unwrap().0).unwrap();
+        std::fs::write(&ovpn, format!("{head}ca test.crt")).unwrap();
         let other = Kind::OpenVpn;
         assert_eq!(other.import(&ovpn).unwrap(), name);
+        std::fs::remove_file(ca).unwrap();
         let stored = other.read(&name);
         other.remove(&name).unwrap();
         assert!(

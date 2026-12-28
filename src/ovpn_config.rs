@@ -38,6 +38,24 @@ fn atom(v: &str) -> bool {
 fn port(v: &str) -> bool {
     v.parse::<u16>().is_ok_and(|p| p != 0)
 }
+pub fn dns_address(s: &str) -> bool {
+    s.parse::<std::net::IpAddr>().is_ok_and(|ip| {
+        !ip.is_unspecified() && !ip.is_multicast() && ip != std::net::Ipv4Addr::BROADCAST
+    })
+}
+pub fn dns_domain(s: &str) -> bool {
+    s.len() <= 253
+        && s.trim_end_matches('.').split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        && !s.ends_with("..")
+}
 fn allowed(parts: &[&str]) -> bool {
     match parts {
         [
@@ -135,11 +153,16 @@ fn allowed(parts: &[&str]) -> bool {
         ["route" | "route-ipv6", values @ ..] => {
             (1..=4).contains(&values.len()) && values.iter().all(|v| atom(v))
         }
-        [
-            "dhcp-option",
-            "DNS" | "DNS6" | "DOMAIN" | "DOMAIN-SEARCH",
-            v,
-        ] => atom(v),
+        ["dhcp-option", "DNS" | "DNS6", v] => dns_address(v),
+        ["dhcp-option", "DOMAIN" | "DOMAIN-SEARCH", v] => dns_domain(v),
+        ["dns", "server", id, "address", values @ ..] => {
+            id.parse::<i8>().is_ok()
+                && (1..=8).contains(&values.len())
+                && values.iter().all(|a| dns_address(a))
+        }
+        ["dns", "search-domains", values @ ..] => {
+            (1..=16).contains(&values.len()) && values.iter().all(|a| dns_domain(a))
+        }
         ["setenv", "opt", "block-outside-dns"] | ["setenv", "CLIENT_CERT", "0"] => true,
         ["allow-compression", "no"] | ["comp-lzo", "no"] => true,
         _ => false,
@@ -165,17 +188,27 @@ pub fn parse(input: &str) -> Result<Zeroizing<String>, String> {
         if let Some(tag) = block {
             if line == format!("</{tag}>") {
                 let body = &out[body_start..];
-                let kind = match tag {
-                    "ca" | "cert" => "CERTIFICATE",
-                    "key" => "PRIVATE KEY",
-                    "tls-crypt-v2" => "OpenVPN tls-crypt-v2 client key",
-                    _ => "OpenVPN Static key V1",
-                };
-                if !body.contains("-----BEGIN ")
-                    || !body.contains("-----END ")
-                    || !body.contains(&format!("{kind}-----"))
-                {
-                    return Err(format!("Invalid inline {tag} block."));
+                if tag == "pkcs12" {
+                    if body.trim().is_empty()
+                        || !body
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"+/=\n".contains(&b))
+                    {
+                        return Err("Invalid PKCS#12 block.".into());
+                    }
+                } else {
+                    let kind = match tag {
+                        "ca" | "cert" => "CERTIFICATE",
+                        "key" => "PRIVATE KEY",
+                        "tls-crypt-v2" => "OpenVPN tls-crypt-v2 client key",
+                        _ => "OpenVPN Static key V1",
+                    };
+                    if !body.contains("-----BEGIN ")
+                        || !body.contains("-----END ")
+                        || !body.contains(&format!("{kind}-----"))
+                    {
+                        return Err(format!("Invalid inline {tag} block."));
+                    }
                 }
                 block = None;
             } else if line.contains(['<', '>']) {
@@ -191,7 +224,7 @@ pub fn parse(input: &str) -> Result<Zeroizing<String>, String> {
         if let Some(tag) = line.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
             if !matches!(
                 tag,
-                "ca" | "cert" | "key" | "tls-auth" | "tls-crypt" | "tls-crypt-v2"
+                "ca" | "cert" | "key" | "tls-auth" | "tls-crypt" | "tls-crypt-v2" | "pkcs12"
             ) || !blocks.insert(tag)
             {
                 return Err(bad());
@@ -215,7 +248,8 @@ pub fn parse(input: &str) -> Result<Zeroizing<String>, String> {
         ) || (opt == "auth-user-pass" && parts.len() > 1)
         {
             return Err(
-                "Use a self-contained .ovpn with inline certificates and no external files.".into(),
+                "External credentials are unsupported. Use auth-user-pass without a filename."
+                    .into(),
             );
         }
         if !allowed(&parts) {
@@ -243,9 +277,14 @@ pub fn parse(input: &str) -> Result<Zeroizing<String>, String> {
     if (!options.contains("client") && !options.contains("tls-client"))
         || !options.contains("remote")
         || !options.contains("dev")
-        || !blocks.contains("ca")
+        || (!blocks.contains("ca") && !blocks.contains("pkcs12"))
     {
-        return Err("Expected a client profile with dev tun, remote and inline <ca>.".into());
+        return Err(
+            "Expected a client profile with dev tun, remote and a CA or PKCS#12 bundle.".into(),
+        );
+    }
+    if blocks.contains("pkcs12") && blocks.contains("cert") {
+        return Err("Use either PKCS#12 or a certificate/key pair.".into());
     }
     if blocks.contains("cert") != blocks.contains("key") {
         return Err("Include both <cert> and <key> in the profile.".into());
