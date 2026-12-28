@@ -6,6 +6,10 @@
 static int stage;
 static void check_sheet(NSWindow *parent) {
     NSWindow *sheet = parent.attachedSheet;
+    if (!sheet) for (NSWindow *w in NSApp.windows) {
+        if (w != parent && w.visible && w.canBecomeKeyWindow) { sheet=w;break; }
+    }
+    if (sheet == parent) return;
     if (!sheet || !sheet.isVisible)
         return;
     NSMutableArray *fields = [NSMutableArray array];
@@ -85,12 +89,14 @@ int main(void) {
           assert(reject_certificate(&login, "untrusted") != 0);
           openconnect_vpninfo_free(login.vpn);
           puts("Login, masked MFA, cancellation and certificate rejection passed.");
+          dispatch_sync(dispatch_get_main_queue(), ^{ [window orderOut:nil]; });
           char account[513] = {0}, secret[513] = {0};
           assert(ovpn_prompt("Synthetic", 1, account, secret, sizeof(secret)) == 1);
           assert(!strcmp(account, "example-user") && !strcmp(secret, "dummy-value"));
           assert(ovpn_prompt("Synthetic", 0, account, secret, sizeof(secret)) == 1);
           assert(!strcmp(secret, "123456"));
           assert(ovpn_prompt("Synthetic", 0, account, secret, sizeof(secret)) == 0);
+          dispatch_sync(dispatch_get_main_queue(), ^{ assert(!window.visible); });
           puts("OpenVPN login, masked passphrase and cancellation passed.");
           exit(0);
         });

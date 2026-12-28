@@ -1,3 +1,4 @@
+mod menu;
 mod openvpn;
 mod ovpn_config;
 mod ovpn_import;
@@ -15,6 +16,7 @@ use std::time::Duration;
 
 #[derive(Default)]
 struct Dashboard {
+    menu: menu::Menu,
     wg: Vec<String>,
     ovpn: Vec<String>,
     show_system: bool,
@@ -26,6 +28,7 @@ struct Dashboard {
     error: Option<String>,
     read_error: Option<String>,
     loading: bool,
+    queued_system: Option<Profile>,
 }
 
 impl Dashboard {
@@ -204,30 +207,37 @@ impl Dashboard {
                     if active.is_some() { RED } else { BLUE },
                 )
                 .on_click(cx.listener(move |view, _, _, cx| {
-                    if view.editing {
-                        return;
-                    }
-                    view.error = None;
-                    if let Some(session) = view.session.as_mut() {
-                        if session.gateway == target
-                            && let Err(e) = session.stop()
-                        {
-                            view.error = Some(e.to_string());
-                        }
-                    } else {
-                        match session::Session::start(target.clone()) {
-                            Ok(s) => view.session = Some(s),
-                            Err(e) => view.error = Some(e.to_string()),
-                        }
-                    }
-                    cx.notify();
+                    view.toggle(target.clone(), cx);
                 })),
             );
         }
         line
     }
+    fn toggle(&mut self, target: Target, cx: &mut Context<Self>) {
+        if self.editing {
+            return;
+        }
+        self.error = None;
+        if let Some(session) = self.session.as_mut() {
+            if session.gateway == target {
+                menu::cancel_prompt();
+                if let Err(e) = session.stop() {
+                    self.error = Some(e.to_string());
+                }
+            }
+        } else {
+            match session::Session::start(target) {
+                Ok(s) => self.session = Some(s),
+                Err(e) => self.error = Some(e.to_string()),
+            }
+        }
+        cx.notify();
+    }
     fn refresh(&mut self, action: Option<Profile>, cx: &mut Context<Self>) {
         if self.loading {
+            if action.is_some() {
+                self.queued_system = action;
+            }
             return;
         }
         self.loading = true;
@@ -251,6 +261,14 @@ impl Dashboard {
                         vec![]
                     }
                 });
+                if let Some(profile) = view.queued_system.take()
+                    && view
+                        .profiles
+                        .as_ref()
+                        .is_some_and(|profiles| profiles.contains(&profile))
+                {
+                    view.refresh(Some(profile), cx);
+                }
                 cx.notify();
             });
         })
@@ -296,6 +314,7 @@ impl Dashboard {
                                 }
                             }
                         }
+                        view.sync_menu(cx);
                         if tick == 0 {
                             view.refresh(None, cx);
                         }
@@ -565,7 +584,9 @@ impl Render for Dashboard {
     }
 }
 fn main() {
-    gpui_platform::application().run(|cx| {
+    let app = gpui_platform::application();
+    app.on_reopen(|_| menu::show());
+    app.run(|cx| {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let bounds = Bounds::centered(None, size(px(390.), px(205.)), cx);
         cx.open_window(
@@ -576,10 +597,15 @@ fn main() {
             },
             |window, cx| {
                 window.set_window_title("Tunrook");
+                window.on_window_should_close(cx, |_, _| {
+                    menu::hide();
+                    false
+                });
                 cx.new(Dashboard::new)
             },
         )
         .detach_and_log_err(cx);
+        menu::install();
         cx.activate(true);
     });
 }

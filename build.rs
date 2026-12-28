@@ -4,9 +4,12 @@ fn main() {
     for name in [
         "src/form.m",
         "src/dns.m",
+        "src/menu.m",
+        "src/login.m",
         "src/keychain.m",
         "src/auth.m",
         "src/sso.h",
+        "src/login.h",
         "src/sso.m",
         "src/tunnel.c",
     ] {
@@ -24,6 +27,8 @@ fn main() {
     cc::Build::new()
         .files([
             "src/dns.m",
+            "src/menu.m",
+            "src/login.m",
             "src/keychain.m",
             "src/form.m",
             "src/auth.m",

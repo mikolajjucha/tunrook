@@ -2,6 +2,12 @@
 
 A desktop VPN client for macOS built in Rust with [GPUI](https://www.gpui.rs/).
 
+## Menu bar
+
+Launch Tunrook once, then close the window with the red button or **⌘W**. The rook stays in the macOS menu bar. Choose a saved WireGuard, OpenVPN, OpenConnect or macOS VPN profile to connect or disconnect. A check inside the rook indicates an active connection. The menu shows progress and errors. Login and MFA prompts can appear on their own while the dashboard is hidden.
+
+Click **Open Tunrook** or the Dock icon to bring the dashboard back. **Quit Tunrook** (**⌘Q**) exits the app and requests shutdown of its managed tunnel. System VPN services remain under macOS control.
+
 ## What works today
 
 ### OpenVPN
@@ -54,7 +60,7 @@ Install the tools with `brew install wireguard-tools wireguard-go`. Click **Impo
 - Supports IPv4 and IPv6, multiple peers, DNS, MTU, split and default routes, preshared keys and keepalive. Supply an interface address and private key, a public key and allowed IPs for each peer, and at least one endpoint.
 - Only UTF-8 files up to 256 KB are accepted. Shell hooks, SaveConfig and unsupported settings are rejected. Review DNS and routes before connecting.
 - **Connect** requests macOS authorization. A separate helper runs Homebrew wg-quick and wireguard-go. A private temporary configuration under `/private/var/run` is cleared after startup and removed at teardown. Only use trusted builds and Homebrew installations.
-- Amber means the interface is starting or has no recent handshake. Green means at least one peer completed a handshake within three minutes. A quiet tunnel can be idle until you send traffic. **Stop** or closing Tunrook requests disconnection.
+- Amber means the interface is starting or has no recent handshake. Green means at least one peer completed a handshake within three minutes. A quiet tunnel can be idle until you send traffic. **Stop** or quitting Tunrook requests disconnection.
 
 Tunrook runs one managed tunnel at a time. System VPN profiles remain independent.
 
@@ -70,7 +76,7 @@ Install the Homebrew client with `brew install openconnect`. Choose **+ Add gate
 - GlobalProtect SAML and embedded AnyConnect SSO open a separate, temporary WebKit window. Check the hostname in the title bar. Closing the window cancels sign-in. Providers that require an external browser may reject embedded sign-in.
 - The browser step times out after five minutes. Browser SSO availability depends on the gateway, identity provider and OpenConnect build. Other protocols keep their existing form-based flow.
 
-After sign-in, macOS asks for authorization to start the tunnel helper. **Stop** and closing the dashboard request disconnection. Only one OpenConnect session can run per window.
+After sign-in, macOS asks for authorization to start the tunnel helper. **Stop** and quitting the app request disconnection. Only one managed tunnel can run at a time.
 
 The helper receives a short-lived session cookie via a private Unix socket after the app checks the peer UID. It passes the cookie to OpenConnect on standard input. This development build runs a locally built helper, Homebrew OpenConnect and its network script with administrator privileges. Only use a trusted installation. There is no system-wide daemon.
 

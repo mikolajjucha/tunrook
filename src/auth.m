@@ -1,3 +1,4 @@
+#import "login.h"
 #import <AppKit/AppKit.h>
 #include <openconnect.h>
 #include <unistd.h>
@@ -63,8 +64,7 @@ static int challenge(void *data, struct oc_auth_form *form) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block int answer = OC_FORM_RESULT_CANCELLED;
     dispatch_async(dispatch_get_main_queue(), ^{
-      NSWindow *window = NSApp.mainWindow ?: NSApp.windows.firstObject;
-      if (!window || window.attachedSheet || cancelled(login->cancel)) {
+      if (cancelled(login->cancel)) {
           dispatch_semaphore_signal(done);
           return;
       }
@@ -139,45 +139,42 @@ static int challenge(void *data, struct oc_auth_form *form) {
           alert.accessoryView = box;
       }
       alert.window.initialFirstResponder = controls.firstObject;
-      [NSApp activateIgnoringOtherApps:YES];
-      [alert
-          beginSheetModalForWindow:window
-                 completionHandler:^(NSModalResponse response) {
-                   if (response == NSAlertFirstButtonReturn) {
-                       answer = OC_FORM_RESULT_OK;
-                       int index = 0;
-                       for (struct oc_form_opt *o = form->opts; o; o = o->next) {
-                           if (automatic(o))
-                               continue;
-                           NSControl *control = controls[index++];
-                           const char *value;
-                           if (o->type == OC_FORM_OPT_SELECT) {
-                               struct oc_form_opt_select *sel = (void *)o;
-                               NSInteger selected = [(NSPopUpButton *)control indexOfSelectedItem];
-                               if (selected < 0 || selected >= sel->nr_choices) {
-                                   answer = OC_FORM_RESULT_ERR;
-                                   break;
-                               }
-                               value = sel->choices[selected]->name;
-                               if (sel == form->authgroup_opt && form->authgroup_selection >= 0 &&
-                                   selected != form->authgroup_selection)
-                                   answer = OC_FORM_RESULT_NEWGROUP;
-                           } else {
-                               value = control.stringValue.UTF8String;
-                           }
-                           if (!value || openconnect_set_option_value(o, value)) {
-                               answer = OC_FORM_RESULT_ERR;
-                               break;
-                           }
-                       }
-                   } else {
-                       login->error = 1;
-                   }
-                   for (NSControl *c in controls)
-                       if ([c isKindOfClass:NSTextField.class])
-                           c.stringValue = @"";
-                   dispatch_semaphore_signal(done);
-                 }];
+      present_login(alert, ^(NSModalResponse response) {
+        if (response == NSAlertFirstButtonReturn) {
+            answer = OC_FORM_RESULT_OK;
+            int index = 0;
+            for (struct oc_form_opt *o = form->opts; o; o = o->next) {
+                if (automatic(o))
+                    continue;
+                NSControl *control = controls[index++];
+                const char *value;
+                if (o->type == OC_FORM_OPT_SELECT) {
+                    struct oc_form_opt_select *sel = (void *)o;
+                    NSInteger selected = [(NSPopUpButton *)control indexOfSelectedItem];
+                    if (selected < 0 || selected >= sel->nr_choices) {
+                        answer = OC_FORM_RESULT_ERR;
+                        break;
+                    }
+                    value = sel->choices[selected]->name;
+                    if (sel == form->authgroup_opt && form->authgroup_selection >= 0 &&
+                        selected != form->authgroup_selection)
+                        answer = OC_FORM_RESULT_NEWGROUP;
+                } else {
+                    value = control.stringValue.UTF8String;
+                }
+                if (!value || openconnect_set_option_value(o, value)) {
+                    answer = OC_FORM_RESULT_ERR;
+                    break;
+                }
+            }
+        } else {
+            login->error = 1;
+        }
+        for (NSControl *c in controls)
+            if ([c isKindOfClass:NSTextField.class])
+                c.stringValue = @"";
+        dispatch_semaphore_signal(done);
+      });
     });
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
     return answer;
