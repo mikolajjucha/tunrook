@@ -1,0 +1,277 @@
+// The management interface stays in a private helper directory. The GUI can
+// supply a profile and respond to credential prompts, never issue commands.
+#[path = "../ovpn_config.rs"]
+mod ovpn_config;
+use std::{
+    io::{self, BufRead, BufReader, Read, Write},
+    os::{
+        fd::AsRawFd,
+        unix::{
+            fs::PermissionsExt,
+            net::{UnixListener, UnixStream},
+        },
+    },
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+use zeroize::Zeroizing;
+
+fn receive(stream: &mut UnixStream, limit: usize) -> io::Result<Zeroizing<Vec<u8>>> {
+    let mut size = [0; 4];
+    stream.read_exact(&mut size)?;
+    let len = u32::from_be_bytes(size) as usize;
+    if len == 0 || len > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut bytes = Zeroizing::new(vec![0; len]);
+    stream.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+fn credential(stream: &mut UnixStream, mgmt: &mut UnixStream, command: &[u8]) -> io::Result<()> {
+    let value = receive(stream, 512)?;
+    if value.iter().any(|b| b.is_ascii_control()) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut msg = Zeroizing::new(Vec::with_capacity(2 * value.len() + 64));
+    msg.extend_from_slice(command);
+    msg.extend_from_slice(b" \"");
+    for b in value.iter() {
+        if matches!(*b, b'"' | b'\\') {
+            msg.push(b'\\');
+        }
+        msg.push(*b);
+    }
+    msg.extend_from_slice(b"\"\n");
+    mgmt.write_all(&msg)
+}
+fn stopped(ui: &UnixStream) -> bool {
+    let mut fd = libc::pollfd {
+        fd: ui.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    unsafe { libc::poll(&mut fd, 1, 0) > 0 }
+}
+
+struct Client(Child);
+impl Drop for Client {
+    fn drop(&mut self) {
+        if self.0.try_wait().ok().flatten().is_some() {
+            return;
+        }
+        unsafe {
+            libc::kill(self.0.id() as i32, libc::SIGTERM);
+        }
+        for _ in 0..100 {
+            if self.0.try_wait().ok().flatten().is_some() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn supervise(ui: &mut UnixStream, mut mgmt: UnixStream) -> io::Result<()> {
+    mgmt.set_nonblocking(false)?;
+    let (tx, rx) = mpsc::sync_channel(16);
+    let read = mgmt.try_clone()?;
+    thread::spawn(move || {
+        for line in BufReader::new(read).lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    mgmt.set_write_timeout(Some(Duration::from_secs(5)))?;
+    ui.set_read_timeout(Some(Duration::from_secs(300)))?;
+    while !stopped(ui) {
+        let line = match rx.recv_timeout(Duration::from_millis(150)) {
+            Ok(line) => line,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(_) => return Err(io::ErrorKind::UnexpectedEof.into()),
+        };
+        if line.starts_with(">HOLD:") {
+            mgmt.write_all(b"state on\nhold off\nhold release\n")?;
+        } else if line == ">PASSWORD:Need 'Auth' username/password" {
+            ui.write_all(b"A")?;
+            credential(ui, &mut mgmt, b"username \"Auth\"")?;
+            credential(ui, &mut mgmt, b"password \"Auth\"")?;
+        } else if line == ">PASSWORD:Need 'Private Key' password" {
+            ui.write_all(b"K")?;
+            credential(ui, &mut mgmt, b"password \"Private Key\"")?;
+        } else if line.starts_with(">PASSWORD:")
+            || line.starts_with(">FATAL:")
+            || line.starts_with("ERROR:")
+        {
+            ui.write_all(if line.starts_with(">PASSWORD:") {
+                b"F"
+            } else {
+                b"E"
+            })?;
+            return Err(io::ErrorKind::InvalidData.into());
+        } else if let Some(state) = line
+            .strip_prefix(">STATE:")
+            .and_then(|s| s.split(',').nth(1))
+        {
+            match state {
+                "CONNECTED" => ui.write_all(b"C")?,
+                "RECONNECTING" => ui.write_all(b"R")?,
+                "EXITING" => return Err(io::ErrorKind::ConnectionAborted.into()),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+fn run(ui: &mut UnixStream, exe: &str) -> io::Result<()> {
+    ui.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let raw = receive(ui, ovpn_config::LIMIT)?;
+    let config =
+        ovpn_config::parse(std::str::from_utf8(&raw).map_err(|_| io::ErrorKind::InvalidData)?)
+            .map_err(io::Error::other)?;
+    drop(raw);
+    let dir = tempfile::Builder::new()
+        .prefix("tunrook-ovpn-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")?;
+    let socket = dir.path().join("management");
+    let listener = UnixListener::bind(&socket)?;
+    listener.set_nonblocking(true)?;
+    let mut client = Client(
+        Command::new(exe)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .current_dir("/")
+            .args(["--config", "stdin", "--management"])
+            .arg(socket)
+            .args([
+                "unix",
+                "--management-client",
+                "--management-hold",
+                "--management-query-passwords",
+                "--auth-nocache",
+                "--script-security",
+                "1",
+                "--verb",
+                "3",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?,
+    );
+    client
+        .0
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(config.as_bytes())?;
+    drop(config);
+    let start = Instant::now();
+    loop {
+        if stopped(ui) {
+            return Ok(());
+        }
+        if client.0.try_wait()?.is_some() || start.elapsed() > Duration::from_secs(15) {
+            return Err(io::ErrorKind::ConnectionAborted.into());
+        }
+        match listener.accept() {
+            Ok((mgmt, _)) => return supervise(ui, mgmt),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(60))
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+fn main() {
+    let Some(path) = std::env::args_os().nth(1) else {
+        return;
+    };
+    let Ok(mut ui) = UnixStream::connect(path) else {
+        return;
+    };
+    let Some(exe) = ovpn_config::binary() else {
+        return;
+    };
+    let ok = run(&mut ui, exe).is_ok();
+    let _ = ui.write_all(if ok { b"D" } else { b"E" });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn frame(ui: &mut UnixStream, body: &[u8]) {
+        ui.write_all(&(body.len() as u32).to_be_bytes()).unwrap();
+        ui.write_all(body).unwrap();
+    }
+    fn pair() -> (UnixStream, UnixStream) {
+        let (a, b) = UnixStream::pair().unwrap();
+        a.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        (a, b)
+    }
+    #[test]
+    fn management_conversation() {
+        let (mut ui, mut helper) = pair();
+        let (mut server, mgmt) = pair();
+        let worker = thread::spawn(move || supervise(&mut helper, mgmt));
+        server
+            .write_all(b">PASSWORD:Need 'Auth' username/password\r\n")
+            .unwrap();
+        let mut code = [0];
+        ui.read_exact(&mut code).unwrap();
+        assert_eq!(&code, b"A");
+        frame(&mut ui, b"test user");
+        frame(&mut ui, br#"a"b\c"#);
+        let mut reader = BufReader::new(server.try_clone().unwrap()).lines();
+        assert_eq!(
+            reader.next().unwrap().unwrap(),
+            r#"username "Auth" "test user""#
+        );
+        assert_eq!(
+            reader.next().unwrap().unwrap(),
+            r#"password "Auth" "a\"b\\c""#
+        );
+        server.write_all(b">STATE:1,CONNECTED,SUCCESS\n>STATE:2,RECONNECTING,timeout\n>PASSWORD:Need 'Private Key' password\n").unwrap();
+        let mut codes = [0; 3];
+        ui.read_exact(&mut codes).unwrap();
+        assert_eq!(&codes, b"CRK");
+        frame(&mut ui, b"invalid\ncommand");
+        assert_eq!(
+            worker.join().unwrap().unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    #[ignore = "requires Homebrew OpenVPN, stops at login before sending credentials"]
+    fn installed_client_requests_login() {
+        let (mut ui, mut helper) = pair();
+        let pem = std::fs::read_to_string("/etc/ssl/cert.pem").unwrap();
+        let ca = pem
+            .split_once("-----BEGIN CERTIFICATE-----")
+            .unwrap()
+            .1
+            .split_once("-----END CERTIFICATE-----")
+            .unwrap()
+            .0;
+        let profile = format!(
+            "client\ndev tun\nproto udp\nnobind\nremote 127.0.0.1 1\nauth-user-pass\n<ca>\n-----BEGIN CERTIFICATE-----{ca}-----END CERTIFICATE-----\n</ca>\n"
+        );
+        frame(&mut ui, profile.as_bytes());
+        let worker = thread::spawn(move || run(&mut helper, ovpn_config::binary().unwrap()));
+        let mut code = [0];
+        let result = ui.read_exact(&mut code);
+        drop(ui);
+        let outcome = worker.join().unwrap();
+        assert!(
+            result.is_ok() && code == *b"A",
+            "result={result:?}, helper={outcome:?}"
+        );
+    }
+}

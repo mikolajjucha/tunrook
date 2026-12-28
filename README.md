@@ -4,6 +4,14 @@ A desktop VPN client for macOS built in Rust with [GPUI](https://www.gpui.rs/).
 
 ## What works today
 
+### OpenVPN
+
+Install the client with `brew install openvpn`. Choose **Import .ovpn** and select a trusted, self-contained UTF-8 client profile (up to 256 KB). Tunrook saves the configuration in the macOS login Keychain under its filename without the extension. **×** removes the saved copy. WireGuard and OpenVPN can use the same name.
+
+- Use `client`, `dev tun`, a `remote` and an inline `<ca>`. Supported blocks include paired `<cert>` and `<key>`, plus `<tls-auth>`, `<tls-crypt>` and `<tls-crypt-v2>`. Tunrook requires the server certificate role. OpenVPN validates certificate contents at connection time.
+- **Connect** requests macOS authorization. A helper checks the profile again and passes it to Homebrew OpenVPN via stdin. For `auth-user-pass` without a filename or an encrypted private key, enter credentials in the native sheet. Login credentials are not saved. **Stop** ends the client.
+- External files, TAP, custom scripts, plugins and unrecognized directives are rejected. Separate MFA challenges and OpenVPN browser login are unsupported. Windows DNS flags are ignored. Tunrook does not apply OpenVPN DNS settings to macOS, so queries may still use the existing resolver.
+
 ### WireGuard
 
 Install the tools with `brew install wireguard-tools wireguard-go`. Click **Import .conf** and select a trusted WireGuard client configuration. Tunrook uses the filename as the profile name and stores the validated configuration in your macOS login Keychain. It leaves the original file untouched. Duplicate names are rejected. Use **×** to remove a saved profile.
@@ -35,7 +43,7 @@ Profiles store only the address and protocol in `~/Library/Application Support/T
 
 ### System VPN
 
-Tunrook lists existing macOS VPN services, refreshes their status every three seconds, and offers Connect and Disconnect for enabled services in a stable state. Use **Settings** to manage profiles.
+Expand **macOS VPN** to see system profiles. Tunrook lists existing macOS VPN services, refreshes their status every three seconds, and offers Connect and Disconnect for enabled services in a stable state. Use the gear in the status bar to manage profiles.
 
 Tunrook calls the system utility `/usr/sbin/scutil --nc` with the service UUID. macOS and the installed provider handle authentication and tunneling. Some providers require their own app. A listed profile does not guarantee that the provider accepts start or stop requests. Closing Tunrook leaves these system profiles alone.
 
@@ -59,7 +67,7 @@ open target/Tunrook.app
 
 ## Tests
 
-`cargo test --locked` uses synthetic service rows. To also read the local VPN service list, check the installed OpenConnect binary and round-trip a temporary synthetic Keychain item, run `cargo test --locked -- --include-ignored`. Neither command starts or stops a connection.
+`cargo test --locked` uses synthetic service rows. To also read the local VPN service list, check the installed OpenConnect binary and test Homebrew OpenVPN against a loopback address up to the login prompt and round-trip temporary synthetic Keychain items, run `cargo test --locked -- --include-ignored`. Neither command establishes a VPN tunnel.
 
 To test the AppKit login sheet and the tunnel supervisor with synthetic input, run:
 
@@ -69,10 +77,6 @@ python3 tests/tunnel.py
 ```
 
 The native tests use dummy form values, a stub browser launcher, synthetic GlobalProtect responses and an isolated WebKit window with local HTML. They do not authenticate with a real identity provider. The supervisor test replaces OpenConnect with a local child process. Neither requires administrator privileges. Regenerate the icon with `./scripts/icon.sh`.
-
-## Planned backends
-
-OpenVPN with profile import.
 
 Please use synthetic profiles in issues and tests.
 

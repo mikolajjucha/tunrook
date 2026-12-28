@@ -1,3 +1,7 @@
+mod openvpn;
+mod ovpn_config;
+mod profiles;
+use profiles::Kind;
 mod session;
 mod wireguard;
 use session::Target;
@@ -11,6 +15,8 @@ use std::time::Duration;
 #[derive(Default)]
 struct Dashboard {
     wg: Vec<String>,
+    ovpn: Vec<String>,
+    show_system: bool,
     gateways: Vec<openconnect::Gateway>,
     session: Option<session::Session>,
     editing: bool,
@@ -76,7 +82,13 @@ impl Dashboard {
         }
     }
 
-    fn import(&mut self, cx: &mut Context<Self>) {
+    fn imported(&mut self, kind: Kind) -> &mut Vec<String> {
+        match kind {
+            Kind::WireGuard => &mut self.wg,
+            Kind::OpenVpn => &mut self.ovpn,
+        }
+    }
+    fn import(&mut self, kind: Kind, cx: &mut Context<Self>) {
         if self.editing {
             return;
         }
@@ -84,7 +96,7 @@ impl Dashboard {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Import .conf".into()),
+            prompt: Some(format!("Import .{}", kind.extension()).into()),
         });
         self.editing = true;
         cx.spawn(async move |this, cx| {
@@ -92,7 +104,7 @@ impl Dashboard {
                 Ok(Ok(Some(files))) => {
                     if let Some(path) = files.into_iter().next() {
                         cx.background_executor()
-                            .spawn(async move { wireguard::import(&path).map(Some) })
+                            .spawn(async move { kind.import(&path).map(Some) })
                             .await
                     } else {
                         Ok(None)
@@ -105,8 +117,8 @@ impl Dashboard {
                 v.editing = false;
                 match result {
                     Ok(Some(name)) => {
-                        v.wg.push(name);
-                        v.wg.sort();
+                        v.imported(kind).push(name);
+                        v.imported(kind).sort();
                         v.error = None;
                     }
                     Ok(None) => {}
@@ -123,7 +135,7 @@ impl Dashboard {
             return;
         }
         let (name, detail) = match &target {
-            Target::WireGuard(name) => (
+            Target::Imported(_, name) => (
                 name,
                 "This deletes the imported configuration from Keychain. Your original file is unchanged.",
             ),
@@ -148,9 +160,9 @@ impl Dashboard {
                             rows.retain(|p| p != &g);
                             v.persist(rows);
                         }
-                        Target::WireGuard(name) => match wireguard::remove(&name) {
+                        Target::Imported(kind, name) => match kind.remove(&name) {
                             Ok(()) => {
-                                v.wg.retain(|p| p != &name);
+                                v.imported(kind).retain(|p| p != &name);
                                 v.error = None;
                             }
                             Err(e) => v.error = Some(e),
@@ -166,7 +178,7 @@ impl Dashboard {
     fn tunnel(&self, idx: usize, target: Target, cx: &mut Context<Self>) -> Div {
         let active = self.session.as_ref().filter(|s| s.gateway == target);
         let (name, protocol) = match &target {
-            Target::WireGuard(name) => (name.clone(), ""),
+            Target::Imported(_, name) => (name.clone(), ""),
             Target::OpenConnect(g) => (g.address.clone(), g.label()),
         };
         let dot = match active.map(|s| s.status) {
@@ -177,13 +189,9 @@ impl Dashboard {
         let mut line = row(name, protocol.into(), dot);
         if active.is_none() {
             let item = target.clone();
-            line = line.child(
-                action(("remove", idx), "×", MUTED)
-                    .text_size(px(15.))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.remove(item.clone(), window, cx)
-                    })),
-            );
+            line = line.child(remove_button(idx).on_click(
+                cx.listener(move |view, _, window, cx| view.remove(item.clone(), window, cx)),
+            ));
         }
         if self.session.is_none() || active.is_some() {
             line = line.child(
@@ -249,9 +257,11 @@ impl Dashboard {
 
     fn new(cx: &mut Context<Self>) -> Self {
         let mut view = Self::default();
-        match wireguard::list() {
-            Ok(names) => view.wg = names,
-            Err(e) => view.error = Some(e),
+        for kind in [Kind::WireGuard, Kind::OpenVpn] {
+            match kind.list() {
+                Ok(names) => *view.imported(kind) = names,
+                Err(e) => view.error = Some(e),
+            }
         }
         match openconnect::load() {
             Ok(rows) => view.gateways = rows,
@@ -389,11 +399,24 @@ impl Render for Dashboard {
             .child(
                 heading("WireGuard").child(
                     action("import", "Import .conf", BLUE)
-                        .on_click(cx.listener(|v, _, _, cx| v.import(cx))),
+                        .on_click(cx.listener(|v, _, _, cx| v.import(Kind::WireGuard, cx))),
                 ),
             );
         for (i, name) in self.wg.iter().enumerate() {
-            list = list.child(self.tunnel(i, Target::WireGuard(name.clone()), cx));
+            list = list.child(self.tunnel(i, Target::Imported(Kind::WireGuard, name.clone()), cx));
+        }
+        list = list.child(
+            heading("OpenVPN").child(
+                action("ovpn-import", "Import .ovpn", BLUE)
+                    .on_click(cx.listener(|v, _, _, cx| v.import(Kind::OpenVpn, cx))),
+            ),
+        );
+        for (i, name) in self.ovpn.iter().enumerate() {
+            list = list.child(self.tunnel(
+                i + self.wg.len(),
+                Target::Imported(Kind::OpenVpn, name.clone()),
+                cx,
+            ));
         }
         list = list.child(
             heading("OpenConnect").child(
@@ -418,33 +441,55 @@ impl Render for Dashboard {
             list = list.child(div().p_2().child("Install OpenConnect with Homebrew."));
         }
         for (i, g) in self.gateways.iter().enumerate() {
-            list = list.child(self.tunnel(i + self.wg.len(), Target::OpenConnect(g.clone()), cx));
+            list = list.child(self.tunnel(
+                i + self.wg.len() + self.ovpn.len(),
+                Target::OpenConnect(g.clone()),
+                cx,
+            ));
         }
-        list = list.child(heading("macOS VPN").child(
-            action("settings", "Settings ↗", MUTED).on_click(|_, _, cx| cx.open_url(SETTINGS)),
-        ));
         let profiles = self.profiles.as_deref().unwrap_or_default();
-        for (i, p) in profiles.iter().enumerate() {
-            let dot = match p.state.as_str() {
-                "Connected" => GREEN,
-                "Disconnected" => IDLE,
-                _ => AMBER,
-            };
-            let mut line = row(p.name.clone(), p.state.clone(), dot);
-            if let Some((label, _)) = p.action() {
-                let profile = p.clone();
-                line = line.child(
-                    action(("system", i), label, if dot == GREEN { RED } else { BLUE }).on_click(
-                        cx.listener(move |v, _, _, cx| v.refresh(Some(profile.clone()), cx)),
-                    ),
-                );
+        if !profiles.is_empty() {
+            list = list.child(
+                heading(if self.show_system {
+                    "▾  macOS VPN"
+                } else {
+                    "▸  macOS VPN"
+                })
+                .text_color(rgb(MUTED))
+                .id("macos")
+                .cursor_pointer()
+                .child(profiles.len().to_string())
+                .on_click(cx.listener(|v, _, _, cx| {
+                    v.show_system = !v.show_system;
+                    cx.notify();
+                })),
+            );
+        }
+        if self.show_system {
+            for (i, p) in profiles.iter().enumerate() {
+                let dot = match p.state.as_str() {
+                    "Connected" => GREEN,
+                    "Disconnected" => IDLE,
+                    _ => AMBER,
+                };
+                let mut line = row(p.name.clone(), p.state.clone(), dot);
+                if let Some((label, _)) = p.action() {
+                    let profile = p.clone();
+                    line =
+                        line.child(
+                            action(("system", i), label, if dot == GREEN { RED } else { BLUE })
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    v.refresh(Some(profile.clone()), cx)
+                                })),
+                        );
+                }
+                list = list.child(line);
             }
-            list = list.child(line);
         }
         if let Some(error) = self.read_error.clone() {
             list = list.child(div().p_2().text_color(rgb(RED)).child(error));
         }
-        let n = self.wg.len() + self.gateways.len() + profiles.len();
+        let n = self.ovpn.len() + self.wg.len() + self.gateways.len() + profiles.len();
         let status = self
             .session
             .as_ref()
@@ -506,7 +551,13 @@ impl Render for Dashboard {
                     "1 profile".into()
                 } else {
                     format!("{n} profiles")
-                }),
+                })
+                .child(
+                    action("settings", "⚙︎", MUTED)
+                        .text_size(px(16.))
+                        .tooltip(|_, cx| cx.new(|_| SettingsHint).into())
+                        .on_click(|_, _, cx| cx.open_url(SETTINGS)),
+                ),
         )
     }
 }
@@ -528,4 +579,28 @@ fn main() {
         .detach_and_log_err(cx);
         cx.activate(true);
     });
+}
+
+struct SettingsHint;
+impl Render for SettingsHint {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .rounded_md()
+            .bg(rgb(PANEL))
+            .text_color(rgb(0xdcdfe6))
+            .text_size(px(12.))
+            .p_2()
+            .child("Open macOS VPN settings")
+    }
+}
+fn remove_button(idx: usize) -> Stateful<Div> {
+    action(("remove", idx), "×", MUTED).text_size(px(15.))
+}
+#[cfg(test)]
+mod button_tests {
+    use super::remove_button;
+    #[test]
+    fn remove_button_builds_without_duplicate_hover() {
+        let _button = remove_button(0);
+    }
 }

@@ -1,4 +1,5 @@
 use crate::openconnect::{self, EMBEDDED, EXTERNAL, Gateway};
+use crate::profiles::Kind;
 use std::{
     io,
     os::{
@@ -18,13 +19,14 @@ use std::{
 #[derive(Clone, Copy, PartialEq)]
 pub enum Helper {
     WireGuard,
+    OpenVpn,
     OpenConnect,
 }
 
 #[derive(Clone, PartialEq)]
 pub enum Target {
     OpenConnect(Gateway),
-    WireGuard(String),
+    Imported(Kind, String),
 }
 
 pub struct Session {
@@ -47,7 +49,12 @@ impl Session {
                 .name("vpn-login".into())
                 .spawn(move || match profile {
                     Target::OpenConnect(g) => openconnect::connect(g, worker_cancel, tx),
-                    Target::WireGuard(name) => crate::wireguard::connect(name, worker_cancel, tx),
+                    Target::Imported(Kind::OpenVpn, name) => {
+                        crate::openvpn::connect(name, worker_cancel, tx)
+                    }
+                    Target::Imported(Kind::WireGuard, name) => {
+                        crate::wireguard::connect(name, worker_cancel, tx)
+                    }
                 })?;
         Ok(Self {
             gateway,
@@ -90,7 +97,9 @@ impl Session {
                     "Browser sign-in timed out. Connect again to retry.",
                 ));
             }
-            if self.status != "Stopping…" || matches!(self.gateway, Target::WireGuard(_)) {
+            if self.status != "Stopping…"
+                || matches!(self.gateway, Target::Imported(Kind::WireGuard, _))
+            {
                 result?;
             }
             return Ok(false);
@@ -107,6 +116,15 @@ fn root_peer(socket: &UnixStream) -> bool {
 
 fn helper_path(kind: Helper) -> io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
+    if kind == Helper::OpenVpn {
+        return Ok(
+            exe.with_file_name(if exe.ends_with("Contents/MacOS/Tunrook") {
+                "TunrookOVPN"
+            } else {
+                "tunrook-ovpn"
+            }),
+        );
+    }
     if exe.ends_with("Contents/MacOS/Tunrook") {
         Ok(exe.parent().unwrap().join(if kind == Helper::WireGuard {
             "TunrookWG"
@@ -176,6 +194,8 @@ pub fn authorize(
     thread::spawn(move || {
         let _ = admin.wait();
     });
+    // Accepted sockets can inherit O_NONBLOCK on macOS. Honor I/O timeouts.
+    stream.set_nonblocking(false)?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     Ok(stream)
 }

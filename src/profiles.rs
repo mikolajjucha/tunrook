@@ -1,0 +1,169 @@
+use crate::{ovpn_config, wg_config};
+#[derive(Clone, Copy, PartialEq)]
+#[repr(i32)]
+pub enum Kind {
+    WireGuard,
+    OpenVpn,
+}
+const LIMIT: usize = wg_config::LIMIT;
+const _: () = assert!(LIMIT == ovpn_config::LIMIT);
+use std::{
+    ffi::{CString, c_char, c_void},
+    fs::OpenOptions,
+    io::{self, Read},
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+};
+use zeroize::Zeroizing;
+type Receive = extern "C" fn(*mut c_void, *const u8, usize);
+unsafe extern "C" {
+    fn profile_accounts(kind: Kind, callback: Receive, ctx: *mut c_void) -> i32;
+    fn profile_add(kind: Kind, account: *const c_char, bytes: *const u8, len: usize) -> i32;
+    fn profile_read(kind: Kind, account: *const c_char, callback: Receive, ctx: *mut c_void)
+    -> i32;
+    fn profile_remove(kind: Kind, account: *const c_char) -> i32;
+}
+
+fn check(code: i32) -> Result<(), String> {
+    match code {
+        0 => Ok(()),
+        -25299 => Err("A profile with this name already exists.".into()),
+        _ => Err(format!("Keychain access failed ({code}).")),
+    }
+}
+impl Kind {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::WireGuard => "conf",
+            Self::OpenVpn => "ovpn",
+        }
+    }
+    pub fn list(self) -> Result<Vec<String>, String> {
+        extern "C" fn receive(ctx: *mut c_void, ptr: *const u8, len: usize) {
+            // Keychain callbacks are synchronous. Copy each borrowed account name.
+            unsafe {
+                let names = &mut *ctx.cast::<Vec<String>>();
+                if let Ok(name) = std::str::from_utf8(std::slice::from_raw_parts(ptr, len)) {
+                    names.push(name.to_owned());
+                }
+            }
+        }
+        let mut names: Vec<String> = vec![];
+        check(unsafe { profile_accounts(self, receive, std::ptr::from_mut(&mut names).cast()) })?;
+        names.sort();
+        Ok(names)
+    }
+    pub fn import(self, path: &Path) -> Result<String, String> {
+        if !path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case(self.extension()))
+        {
+            return Err(format!("Choose a .{} file.", self.extension()));
+        }
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .trim();
+        if name.is_empty() || name.len() > 180 || name.chars().any(|c| c.is_control()) {
+            return Err("Invalid profile name.".into());
+        }
+        let account = CString::new(name).map_err(|_| "Invalid file name.")?;
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .map_err(|_| "Cannot open this file.")?;
+        if !file
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= LIMIT as u64)
+        {
+            return Err("Choose a regular file up to 256 KB.".into());
+        }
+        let mut data = Zeroizing::new(String::new());
+        file.take(LIMIT as u64 + 1)
+            .read_to_string(&mut data)
+            .map_err(|_| "Cannot read configuration as UTF-8.")?;
+        let config = match self {
+            Self::WireGuard => wg_config::parse(&data)?,
+            Self::OpenVpn => ovpn_config::parse(&data)?,
+        };
+        check(unsafe { profile_add(self, account.as_ptr(), config.as_ptr(), config.len()) })?;
+        Ok(name.into())
+    }
+    pub fn remove(self, name: &str) -> Result<(), String> {
+        let account = CString::new(name).map_err(|_| "Invalid profile name.")?;
+        check(unsafe { profile_remove(self, account.as_ptr()) })
+    }
+
+    pub fn read(self, name: &str) -> io::Result<Zeroizing<Vec<u8>>> {
+        extern "C" fn receive(ctx: *mut c_void, ptr: *const u8, len: usize) {
+            if len <= LIMIT {
+                unsafe {
+                    (*ctx.cast::<Vec<u8>>())
+                        .extend_from_slice(std::slice::from_raw_parts(ptr, len));
+                }
+            }
+        }
+        let account = CString::new(name)?;
+        let mut bytes = Zeroizing::new(Vec::new());
+        check(unsafe {
+            profile_read(
+                self,
+                account.as_ptr(),
+                receive,
+                std::ptr::from_mut(&mut *bytes).cast(),
+            )
+        })
+        .map_err(io::Error::other)?;
+        if bytes.is_empty() {
+            return Err(io::Error::other("Empty or invalid profile."));
+        }
+        Ok(bytes)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::prelude::*;
+    #[test]
+    #[ignore = "creates and removes one synthetic Keychain item"]
+    fn keychain_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!(
+            "Tunrook test {}",
+            dir.path().file_name().unwrap().to_string_lossy()
+        );
+        let path = dir.path().join(format!("{name}.conf"));
+        let sample = format!(
+            "[Interface]\nPrivateKey={}\nAddress=192.0.2.2/32\n[Peer]\nPublicKey={}\nEndpoint=example.invalid:51820\nAllowedIPs=192.0.2.0/24\n",
+            BASE64_STANDARD.encode([1; 32]),
+            BASE64_STANDARD.encode([2; 32])
+        );
+        std::fs::write(&path, &sample).unwrap();
+        let kind = Kind::WireGuard;
+        let imported = kind.import(&path).unwrap();
+        let ovpn = path.with_extension("ovpn");
+        std::fs::write(&ovpn, ovpn_config::tests::SAMPLE).unwrap();
+        let other = Kind::OpenVpn;
+        assert_eq!(other.import(&ovpn).unwrap(), name);
+        let stored = other.read(&name);
+        other.remove(&name).unwrap();
+        assert!(
+            stored.unwrap().as_slice()
+                == ovpn_config::parse(ovpn_config::tests::SAMPLE)
+                    .unwrap()
+                    .as_bytes()
+        );
+        let saved = kind.read(&imported);
+        let duplicate = kind.import(&path);
+        let names = kind.list();
+        kind.remove(&imported).unwrap();
+        assert_eq!(name, imported);
+        assert!(duplicate.is_err());
+        assert!(names.unwrap().contains(&name));
+        assert!(saved.unwrap().as_slice() == wg_config::parse(&sample).unwrap().as_bytes());
+        assert!(!kind.list().unwrap().contains(&name));
+        assert!(path.exists());
+    }
+}

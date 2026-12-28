@@ -1,6 +1,7 @@
 // Local AppKit integration test. No server, real credentials or administrator access.
 #import "../src/auth.m"
 #include <assert.h>
+#import "../src/form.m"
 
 static int stage;
 static void check_sheet(NSWindow *parent) {
@@ -17,12 +18,12 @@ static void check_sheet(NSWindow *parent) {
         if ([view isKindOfClass:NSTextField.class] && [(NSTextField *)view isEditable])
             [fields addObject:view];
         if ([view isKindOfClass:NSButton.class] &&
-            [[(NSButton *)view title] isEqualToString:(stage == 2 ? @"Cancel" : @"Continue")])
+            [[(NSButton *)view title] isEqualToString:(stage % 3 == 2 ? @"Cancel" : @"Continue")])
             submit = (id)view;
     }
     if (!submit || !fields.count)
         return;
-    if (stage == 0) {
+    if (stage % 3 == 0) {
         assert(fields.count == 2);
         assert(![fields[0] isKindOfClass:NSSecureTextField.class]);
         assert([fields[1] isKindOfClass:NSSecureTextField.class]);
@@ -84,6 +85,13 @@ int main(void) {
           assert(reject_certificate(&login, "untrusted") != 0);
           openconnect_vpninfo_free(login.vpn);
           puts("Login, masked MFA, cancellation and certificate rejection passed.");
+          char account[513] = {0}, secret[513] = {0};
+          assert(ovpn_prompt("Synthetic", 1, account, secret, sizeof(secret)) == 1);
+          assert(!strcmp(account, "example-user") && !strcmp(secret, "dummy-value"));
+          assert(ovpn_prompt("Synthetic", 0, account, secret, sizeof(secret)) == 1);
+          assert(!strcmp(secret, "123456"));
+          assert(ovpn_prompt("Synthetic", 0, account, secret, sizeof(secret)) == 0);
+          puts("OpenVPN login, masked passphrase and cancellation passed.");
           exit(0);
         });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC),
