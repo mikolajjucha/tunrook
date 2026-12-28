@@ -16,10 +16,13 @@ To build a local, ad-hoc signed app with all four VPN engines, run from the repo
 ```sh
 brew install openconnect openvpn wireguard-tools wireguard-go bash strongswan
 ./bundle.sh
-open target/0.7.5/Tunrook.app
+open target/0.8.0/Tunrook.app
 ```
 
 ## Tests
+
+GitHub Actions runs formatting, Clippy, Rust tests, the supervisor test and native tests on macOS for pull requests and pushes to main. Native fixtures compile in parallel and run sequentially. Run the optional integration tests locally before packaging.
+
 
 `cargo test --locked` uses synthetic service rows. To also read the local VPN service list, check the installed OpenConnect binary and test Homebrew OpenVPN 2.7+ against a loopback address up to the login prompt and round-trip temporary synthetic Keychain items, run `cargo test --locked -- --include-ignored`. Install Homebrew strongSwan for the optional IPsec test. It runs the real `swanctl` against a simulated VICI socket and checks the connection and both synthetic credentials. A separate supervisor test uses a stub command to simulate tunnel startup and disconnect. The optional tests also generate disposable PEM and PKCS#12 files and exercise the DNS hook on a null device. Neither command establishes a VPN tunnel or changes macOS DNS.
 
@@ -28,7 +31,7 @@ To test the inline AppKit forms and the tunnel supervisor with synthetic input, 
 ```sh
 ./tests/native.sh
 python3 tests/tunnel.py
-python3 tests/loopback.py target/0.7.5/Tunrook.app/Contents/MacOS/openvpn
+python3 tests/loopback.py target/0.8.0/Tunrook.app/Contents/MacOS/openvpn
 ```
 
 The loopback test uses the packaged OpenVPN binary as both client and server, disposable certificates and a PKCS#12 bundle. It checks mutual TLS on 127.0.0.1 with null devices and no route or DNS changes.
@@ -37,11 +40,21 @@ The native DNS test intercepts the Dynamic Store write. The other native tests u
 
 Please use synthetic profiles in issues and tests.
 
+## Prepare a preview
+
+Set the package version in Cargo.toml, update Cargo.lock and increment CFBundleVersion in bundle.sh. The app and both installers read the marketing version from Cargo. After reviewing the third-party source archive against the bundled engines, run
+
+```sh
+./packaging/prepare.sh /path/to/reviewed-third-party-sources.tar.gz
+```
+
+This builds the app, checks OpenVPN on loopback and stages the DMG, PKG, source archive and SHA256SUMS in a new directory under target. The script checks archive readability only. Verify dependency versions, patches and notices separately. It also writes a proposed README beside the directory. Review the diff, installation requirements and file sizes. Publish the four files only after approval. Verify the public downloads before applying the README changes. The script never tags, pushes or publishes.
+
 ## Local images
 
 The builder copies the engines and their non-system Mach-O dependencies from installed Homebrew bottles. It verifies the stock OpenConnect network script, relocates the strongSwan plugin directory to the private session directory and re-signs each executable locally. The source checkout can still use Homebrew directly. The packaged app looks up engines only inside its own bundle.
 
-Run `./packaging/dmg.sh 0.7.5` after building. The smoke check verifies the bundle signature and runs the engines with system-only PATH, including a strongSwan plugin load. It does not configure a VPN. Test on a clean Mac before releasing. These images are local test artifacts. Third-party components retain their licenses. Review corresponding source, license notices, modifications and redistribution obligations for every shipped dependency before publishing a binary. The included Homebrew recipes and available notices are an inventory, not a complete source distribution.
+Run `./packaging/dmg.sh 0.8.0` after building. The smoke check verifies the bundle signature and runs the engines with system-only PATH, including a strongSwan plugin load. It does not configure a VPN. Test on a clean Mac before releasing. These images are local test artifacts. Third-party components retain their licenses. Review corresponding source, license notices, modifications and redistribution obligations for every shipped dependency before publishing a binary. The included Homebrew recipes and available notices are an inventory, not a complete source distribution.
 
 ## Optional privileged helper (0.3.0, experimental)
 
@@ -55,8 +68,8 @@ Run these checks without sudo after building:
 
 ```sh
 clang -fobjc-arc tests/broker.m -framework Foundation -framework Security -o target/broker-test
-target/broker-test "$PWD/target/0.7.5/Tunrook.app/Contents/MacOS"
-python3 packaging/check.py target/0.7.5/Tunrook.app
+target/broker-test "$PWD/target/0.8.0/Tunrook.app/Contents/MacOS"
+python3 packaging/check.py target/0.8.0/Tunrook.app
 ```
 
 The tests use anonymous XPC, a synthetic worker and a local runtime probe. They do not prove launchd registration, privileged execution or VPN connectivity. On a disposable Mac, install the PKG, approve the helper, connect twice, disconnect, quit, reopen and disable the helper. Confirm the next connection requests authorization again. Test an upgrade and removal before release.

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-version=${1:?Specify the version to package}
+version=${1:-$(./packaging/version.sh)}
 case "$version" in *[!0-9.]*|.|..) exit 1;; esac
 app="target/$version/Tunrook.app"
 test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"

@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+version=$(./packaging/version.sh)
 cargo build --locked
 stage=$(mktemp -d target/bundle.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
@@ -12,7 +13,7 @@ cp target/debug/tunrook-ipsec "$app/Contents/MacOS/TunrookIPsec"
 cp target/debug/tunrook-wg "$app/Contents/MacOS/TunrookWG"
 cp target/debug/tunrook-ovpn "$app/Contents/MacOS/TunrookOVPN"
 cp target/debug/tunrook "$app/Contents/MacOS/Tunrook"
-cat > "$app/Contents/Info.plist" <<'PLIST'
+cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Tunrook</string>
@@ -20,8 +21,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Tunrook</string>
 <key>CFBundleIdentifier</key><string>io.github.mikolajjucha.tunrook</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>75</string>
-<key>CFBundleShortVersionString</key><string>0.7.5</string>
+<key>CFBundleVersion</key><string>80</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
 <key>NSLocationUsageDescription</key><string>Read the current Wi-Fi name for your VPN automation rules.</string>
 <key>NSLocationWhenInUseUsageDescription</key><string>Read the current Wi-Fi name for your VPN automation rules.</string>
 <key>CFBundleDocumentTypes</key>
@@ -55,7 +56,7 @@ python3 packaging/runtime.py "$app"
 codesign --force --options runtime --sign - "$app/Contents/MacOS/TunrookBroker"
 codesign --force --options runtime --entitlements packaging/local.entitlements --sign - "$app"
 codesign --verify --deep --strict "$app"
-out=target/0.7.5
+out=target/$version
 mkdir -p "$out"
 if [ -e "$out/Tunrook.app" ]; then mv "$out/Tunrook.app" "$stage/previous.app"; fi
 mv "$app" "$out/"

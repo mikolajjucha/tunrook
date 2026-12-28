@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>macOS · Apple Silicon · v0.7.5 preview</strong><br>
+  <strong>macOS · Apple Silicon · Source v0.8.0 · Downloads v0.7.5 preview</strong><br>
   OpenVPN, WireGuard, OpenConnect and IPsec in one menu bar app.
 </p>
 
@@ -23,7 +23,7 @@
 > [!IMPORTANT]
 > **Test release for Apple Silicon Macs running macOS 27.2 or later.** Built and tested locally on macOS 27.3. The app is ad-hoc signed, the PKG is unsigned, and neither download is notarized by Apple. macOS may block installation. See the [release notes](https://github.com/mikolajjucha/tunrook/releases/tag/v0.7.5) for limitations.
 
-**New in 0.7.5** · The active VPN appears first, with separate counters for duration, data received and data sent. Setup and sign-in forms now share a more compact layout. Screenshots show sample data.
+**New in 0.8.0** · Tunrook skips menu rebuilds while idle, checks saved sign-ins in the background and reads routes and DNS in parallel. Policy-based IPsec uses traffic counters from the tunnel directly. Screenshots show sample data.
 
 ## Quick start
 
