@@ -8,6 +8,7 @@ static NSColor *tint(void) { return [NSColor colorWithSRGBRed:0.56 green:0.83 bl
 @property(nonatomic) BOOL fortinet;
 @property(nonatomic) BOOL updating;
 @property(nonatomic) BOOL imported;
+@property(nonatomic) BOOL custom;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSControl *> *fields;
 @property(nonatomic, strong) NSMutableArray<NSView *> *sections;
 @property(nonatomic, strong) NSSegmentedControl *tabs;
@@ -21,7 +22,8 @@ static NSMutableData *request;
 
 @implementation ProfileEditor
 - (void)updateAction {
-    page_action(self, self.tabs && !self.fields[@"psk"] && self.tabs.selectedSegment == 0
+    page_action(self, self.tabs && !self.imported && !self.fields[@"psk"] &&
+                              self.tabs.selectedSegment == 0
                           ? @"Next →"
                           : @"Save profile");
 }
@@ -49,6 +51,13 @@ static NSMutableData *request;
     [self addSubview:v];
     self.section = v;
     self.y = v.bounds.size.height;
+}
+- (void)controlTextDidChange:(NSNotification *)note {
+    NSString *key = [note.object identifier];
+    if ([key isEqual:@"networks"])
+        [(NSPopUpButton *)self.fields[@"routing"] selectItemAtIndex:3];
+    if ([key isEqual:@"dns"] || [key isEqual:@"domains"])
+        [(NSPopUpButton *)self.fields[@"resolver"] selectItemAtIndex:2];
 }
 - (void)controlTextDidBeginEditing:(NSNotification *)note {
     NSView *tile = [note.object superview];
@@ -88,8 +97,8 @@ static NSMutableData *request;
         self.first = control;
 }
 - (void)field:(NSString *)label key:(NSString *)key hint:(NSString *)hint {
-    BOOL secret =
-        [key isEqual:@"psk"] || [key isEqual:@"PrivateKey"] || [key isEqual:@"PresharedKey"];
+    BOOL secret = [key hasPrefix:@"secret"] || [key isEqual:@"psk"] ||
+                  [key isEqual:@"PrivateKey"] || [key isEqual:@"PresharedKey"];
     NSTextField *field = secret ? [NSSecureTextField new] : [NSTextField new];
     field.bezeled = NO;
     field.drawsBackground = NO;
@@ -214,11 +223,26 @@ static NSMutableData *request;
     [self note:@"Choose a client certificate and key together, or a PKCS#12 bundle. Files are "
                @"copied into Keychain."];
     [self beginSection];
+    [self networkFields:NO];
+}
+- (void)networkFields:(BOOL)existing {
+    NSPopUpButton *mode = [self
+        choice:@"VPN routes"
+           key:@"routing"
+        values:@[ @"Keep profile", @"Server settings", @"All IPv4 traffic", @"Selected networks" ]];
+    if (!existing)
+        [mode selectItemAtIndex:1];
+    [self field:@"Networks · comma-separated CIDRs" key:@"networks" hint:@"10.0.0.0/8, fd00::/64"];
+    NSPopUpButton *resolver =
+        [self choice:@"DNS"
+                 key:@"resolver"
+              values:@[ @"Keep profile", @"Server settings", @"Custom servers" ]];
+    if (!existing)
+        [resolver selectItemAtIndex:1];
     [self field:@"DNS servers" key:@"dns" hint:@"10.0.0.53, fd00::53"];
     [self field:@"Split domains" key:@"domains" hint:@"corp.example, lab.example"];
-    [self note:@"Leave both fields empty to use settings from the server. Enter domain suffixes to "
-               @"restrict these resolvers to matching names. Split DNS requires OpenVPN 2.7 or "
-               @"later."];
+    [self note:@"Selected networks ignores server routes. Include the DNS server’s network in your "
+               @"list. Leave split domains blank for default DNS."];
 }
 - (void)protocolChanged:(NSPopUpButton *)sender {
     self.hint.stringValue = @[
@@ -287,6 +311,8 @@ static NSMutableData *request;
         : self.fields[@"host"]
             ? @[ @"name", @"host", @"port" ]
             : @[ @"name", @"Address", @"PrivateKey", @"Endpoint", @"PublicKey", @"AllowedIPs" ];
+    if (self.custom)
+        return YES;
     if (self.imported)
         keys = @[ @"name" ];
     for (NSString *key in keys) {
@@ -317,7 +343,7 @@ static NSMutableData *request;
 - (BOOL)submit {
     if (![self checkRequired])
         return NO;
-    if (self.tabs && !self.fields[@"psk"] && self.tabs.selectedSegment == 0) {
+    if (self.tabs && !self.imported && !self.fields[@"psk"] && self.tabs.selectedSegment == 0) {
         self.tabs.selectedSegment = 1;
         [self selectSection:self.tabs];
         return NO;
@@ -338,6 +364,10 @@ static NSMutableData *request;
             values[key] = control.stringValue;
         control.enabled = NO;
     }
+    if (values[@"routing"] && ![values[@"routing"] isEqual:@"3"])
+        [values removeObjectForKey:@"networks"];
+    if (values[@"resolver"] && ![values[@"resolver"] isEqual:@"2"])
+        [values removeObjectsForKeys:@[@"dns",@"domains"]];
     if (self.fields[@"tlsFile"].superview.hidden)
         [values removeObjectForKey:@"tlsFile"];
     self.tabs.enabled = NO;
@@ -347,25 +377,28 @@ static NSMutableData *request;
 @end
 
 static void display_editor(int kind, NSDictionary *values) {
+    BOOL network = [values[@"network"] boolValue];
     NSArray *rows = values[@"rows"];
     NSArray *missing = values[@"missing"];
     request = nil;
-    editor = [[ProfileEditor alloc] initWithFrame:NSMakeRect(0, 0, 358,
-                                                             missing     ? 130 + 40 * missing.count
-                                                             : rows      ? 120 + 54 * rows.count
-                                                             : kind == 3 ? 174
-                                                             : kind == 2 ? 208
-                                                             : kind == 0 ? 316
-                                                                         : 338)];
+    editor =
+        [[ProfileEditor alloc] initWithFrame:NSMakeRect(0, 0, 358,
+                                                        missing ? 130 + 40 * missing.count
+                                                        : rows  ? MAX(338, 172 + 54 * rows.count)
+                                                        : kind == 3 ? 174
+                                                        : kind == 2 ? 208
+                                                        : kind == 0 ? 316
+                                                                    : 338)];
     editor.fields = [NSMutableDictionary dictionary];
     editor.sections = [NSMutableArray array];
     editor.fortinet = kind == 3;
     editor.updating = values != nil;
     editor.imported = rows != nil || missing != nil;
-    if (!editor.imported && (kind < 2 || kind == 4)) {
-        NSArray *labels = kind == 4   ? @[ @"Connection", @"Advanced" ]
+    if (network || (!editor.imported && (kind < 2 || kind == 4))) {
+        NSArray *labels = network     ? @[ @"Profile", @"Network" ]
+                          : kind == 4 ? @[ @"Connection", @"Advanced" ]
                           : kind == 0 ? @[ @"This Mac", @"Peer", @"Advanced" ]
-                                      : @[ @"Server", @"Identity", @"DNS" ];
+                                      : @[ @"Server", @"Identity", @"Network" ];
         editor.tabs =
             [NSSegmentedControl segmentedControlWithLabels:labels
                                               trackingMode:NSSegmentSwitchTrackingSelectOne
@@ -393,8 +426,15 @@ static void display_editor(int kind, NSDictionary *values) {
             [editor field:row[1] key:row[0] hint:@"Enter a value"];
             editor.fields[row[0]].stringValue = row[2];
         }
-        [editor
-            note:@"Keys and certificates stay in Keychain. Changes may require signing in again."];
+        if ([values[@"addDNS"] boolValue])
+            [editor field:@"DNS · optional" key:@"newDNS" hint:@"10.0.0.53"];
+        [editor note:network
+                         ? @"Clear a route or DNS value to remove it. Use Network to replace rules."
+                         : @"Keys stay in Keychain. Allowed IPs select routes per peer."];
+        if (network) {
+            [editor beginSection];
+            [editor networkFields:YES];
+        }
     } else if (kind == 4)
         [editor ipsec];
     else if (kind == 0)
@@ -412,6 +452,14 @@ static void display_editor(int kind, NSDictionary *values) {
             [editor protocolChanged:(NSPopUpButton *)control];
         } else
             control.stringValue = values[key];
+    }
+    for (NSString *key in values[@"settings"]) {
+        NSControl *control = editor.fields[key];
+        NSString *value = values[@"settings"][key];
+        if ([control isKindOfClass:NSPopUpButton.class])
+            [(NSPopUpButton *)control selectItemAtIndex:value.integerValue];
+        else
+            control.stringValue = value;
     }
     if (values && editor.fields[@"psk"]) {
         NSTextField *secret = (NSTextField *)editor.fields[@"psk"];
@@ -457,4 +505,42 @@ void editor_reply(const char *error) {
         dismiss_page(editor);
         editor = nil;
     }
+}
+
+// Only local code supplies row types, labels and identifiers.
+void show_panel(const void *input, size_t length) {
+    NSDictionary *data = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:input
+                                                                                length:length]
+                                                         options:0
+                                                           error:nil];
+    NSArray *rows = data[@"controls"];
+    request = nil;
+    editor = [[ProfileEditor alloc] initWithFrame:NSMakeRect(0, 0, 358, 100 + 54 * rows.count)];
+    editor.fields = [NSMutableDictionary dictionary];
+    editor.sections = [NSMutableArray array];
+    editor.imported = YES;
+    editor.custom = YES;
+    [editor beginSection];
+    for (NSArray *row in rows) {
+        NSString *key = row[1];
+        if ([row[0] isEqual:@"pick"])
+            [editor file:row[2] key:key];
+        else if ([row[0] isEqual:@"choice"]) {
+            NSPopUpButton *popup = [editor choice:row[2] key:key values:row[3]];
+            [popup selectItemAtIndex:[row[4] integerValue]];
+        } else {
+            [editor field:row[2] key:key hint:row[3]];
+            editor.fields[key].stringValue = row[4];
+        }
+    }
+    [editor note:data[@"info"]];
+    present_editor(
+        data[@"title"], editor, editor.first,
+        ^BOOL {
+          return [editor submit];
+        },
+        ^{
+          editor = nil;
+        });
+    page_action(editor, data[@"action"]);
 }

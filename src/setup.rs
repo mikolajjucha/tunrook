@@ -151,7 +151,7 @@ impl Dashboard {
                 cx.listener(|v, paths: &ExternalPaths, _, cx| match paths.paths() {
                     [path] => v.import(Some(path.clone()), cx),
                     _ => {
-                        v.error = Some("Drop one .ovpn or .conf file at a time.".into());
+                        v.error = Some("Drop one VPN file at a time.".into());
                         cx.notify();
                     }
                 }),
@@ -176,7 +176,7 @@ impl Dashboard {
                         div()
                             .text_size(px(11.))
                             .text_color(rgb(0xb3c9c4))
-                            .child("Choose or drop a .ovpn or .conf file"),
+                            .child("Choose or drop .ovpn, .conf or .tunrook"),
                     ),
             )
             .child(icon("M10 6l6 6-6 6", "#89e0cc"));

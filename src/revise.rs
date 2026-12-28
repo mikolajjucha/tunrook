@@ -78,7 +78,19 @@ fn revise_lines(kind: Kind, config: &str, fields: &Fields) -> Result<Zeroizing<S
         if let Some((key, label, _)) = rows.peek()
             && *key == format!("line{i}")
         {
+            if kind == Kind::OpenVpn
+                && !fields.0.contains_key(key)
+                && matches!(label.as_str(), "Route" | "DNS" | "DHCP option")
+            {
+                writeln!(next, "{line}").unwrap();
+                rows.next();
+                continue;
+            }
             let value = fields.get(key);
+            if value.is_empty() && matches!(label.as_str(), "Route" | "DNS" | "DHCP option") {
+                rows.next();
+                continue;
+            }
             if value.is_empty() || value.contains(['#', ';', '\n', '\r']) {
                 return Err(format!("Check {label}."));
             }
@@ -90,8 +102,16 @@ fn revise_lines(kind: Kind, config: &str, fields: &Fields) -> Result<Zeroizing<S
         }
     }
     if kind == Kind::OpenVpn {
-        ovpn_config::parse(&next)
+        routing::configure(&next, fields)
     } else {
+        let dns = fields.get("newDNS");
+        if !dns.is_empty() {
+            if dns.contains(['#', ';', '\n', '\r']) {
+                return Err("Check DNS.".into());
+            }
+            let i = next.find("[Peer]").ok_or("Missing peer.")?;
+            next.insert_str(i, &format!("DNS = {dns}\n"));
+        }
         wg::parse(&next)
     }
 }
@@ -123,16 +143,28 @@ impl Draft {
                 )
             }
             Target::Imported(kind, name) => {
-                let values = rows(
-                    *kind,
-                    std::str::from_utf8(&self.config).map_err(|_| "Invalid profile.")?,
-                );
+                let source = std::str::from_utf8(&self.config).map_err(|_| "Invalid profile.")?;
+                let mut values = rows(*kind, source);
+                let mut settings = HashMap::new();
+                if *kind == Kind::OpenVpn && values.len() <= 128 {
+                    settings = routing::prefill(source);
+                    if !settings.is_empty() {
+                        values.retain(|(_, label, _)| {
+                            !matches!(label.as_str(), "Route" | "DNS" | "DHCP option")
+                        });
+                    }
+                }
                 if values.len() > 128 {
                     return Err(
                         "Too many fields to edit. Update the original file and reimport it.".into(),
                     );
                 }
-                (*kind as i32, json!({"name":name,"rows":values}))
+                let add_dns =
+                    *kind == Kind::WireGuard && !values.iter().any(|(_, label, _)| label == "DNS");
+                (
+                    *kind as i32,
+                    json!({"name":name,"rows":values,"network":*kind==Kind::OpenVpn,"addDNS":add_dns,"settings":settings}),
+                )
             }
         })
     }

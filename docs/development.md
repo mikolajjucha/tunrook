@@ -16,7 +16,7 @@ To build a local, ad-hoc signed app with all four VPN engines, run from the repo
 ```sh
 brew install openconnect openvpn wireguard-tools wireguard-go bash strongswan
 ./bundle.sh
-open target/0.5.0/Tunrook.app
+open target/0.6.0/Tunrook.app
 ```
 
 ## Tests
@@ -28,7 +28,7 @@ To test the inline AppKit forms and the tunnel supervisor with synthetic input, 
 ```sh
 ./tests/native.sh
 python3 tests/tunnel.py
-python3 tests/loopback.py target/0.5.0/Tunrook.app/Contents/MacOS/openvpn
+python3 tests/loopback.py target/0.6.0/Tunrook.app/Contents/MacOS/openvpn
 ```
 
 The loopback test uses the packaged OpenVPN binary as both client and server, disposable certificates and a PKCS#12 bundle. It checks mutual TLS on 127.0.0.1 with null devices and no route or DNS changes.
@@ -41,7 +41,7 @@ Please use synthetic profiles in issues and tests.
 
 The builder copies the engines and their non-system Mach-O dependencies from installed Homebrew bottles. It verifies the stock OpenConnect network script, relocates the strongSwan plugin directory to the private session directory and re-signs each executable locally. The source checkout can still use Homebrew directly. The packaged app looks up engines only inside its own bundle.
 
-Run `./packaging/dmg.sh 0.5.0` after building. The smoke check verifies the bundle signature and runs the engines with system-only PATH, including a strongSwan plugin load. It does not configure a VPN. Test on a clean Mac before releasing. These images are local test artifacts. Third-party components retain their licenses. Review corresponding source, license notices, modifications and redistribution obligations for every shipped dependency before publishing a binary. The included Homebrew recipes and available notices are an inventory, not a complete source distribution.
+Run `./packaging/dmg.sh 0.6.0` after building. The smoke check verifies the bundle signature and runs the engines with system-only PATH, including a strongSwan plugin load. It does not configure a VPN. Test on a clean Mac before releasing. These images are local test artifacts. Third-party components retain their licenses. Review corresponding source, license notices, modifications and redistribution obligations for every shipped dependency before publishing a binary. The included Homebrew recipes and available notices are an inventory, not a complete source distribution.
 
 ## Optional privileged helper (0.3.0, experimental)
 
@@ -55,8 +55,8 @@ Run these checks without sudo after building:
 
 ```sh
 clang -fobjc-arc tests/broker.m -framework Foundation -framework Security -o target/broker-test
-target/broker-test "$PWD/target/0.5.0/Tunrook.app/Contents/MacOS"
-python3 packaging/check.py target/0.5.0/Tunrook.app
+target/broker-test "$PWD/target/0.6.0/Tunrook.app/Contents/MacOS"
+python3 packaging/check.py target/0.6.0/Tunrook.app
 ```
 
 The tests use anonymous XPC, a synthetic worker and a local runtime probe. They do not prove launchd registration, privileged execution or VPN connectivity. On a disposable Mac, install the PKG, approve the helper, connect twice, disconnect, quit, reopen and disable the helper. Confirm the next connection requests authorization again. Test an upgrade and removal before release.

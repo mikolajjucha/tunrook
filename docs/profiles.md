@@ -2,10 +2,44 @@
 
 [Back to Tunrook](../README.md) · [IPsec](#ipsec) · [OpenVPN](#openvpn) · [WireGuard](#wireguard) · [OpenConnect](#openconnect) · [System VPN](#system-vpn)
 
+## Networking in 0.6.0
+
+<img align="right" src="images/network.png" width="340" alt="OpenVPN Network tab with two selected networks, a DNS resolver and a split domain">
+
+### Routes and DNS
+
+Open **+ New VPN → OpenVPN → Network** or choose **••• → Edit → Network** for an existing profile.
+
+- **Server settings** removes local route overrides and lets the server supply routes.
+- **All IPv4 traffic** adds a default IPv4 route through OpenVPN. IPv6 remains separate.
+- **Selected networks** replaces local routes and sets `route-nopull`. Enter comma-separated CIDRs, for example `10.8.0.0/16, 192.168.10.0/24`. Include the network containing your DNS resolver. Some pushed DNS options may no longer apply.
+- **Custom servers** replaces local DNS entries. Enter DNS addresses and optional split domains. In the example, `corp.example` and its subdomains use `10.8.0.53`. [More about server options and DNS](#dns).
+- **Keep profile** preserves imported rules, including advanced options. On the Profile tab, clear an existing route or DNS value to remove that entry.
+
+<br clear="right">
+
+WireGuard routes are set per peer in **Allowed IPs**. Use **DNS** for interface DNS. IPsec accepts one remote IPv4 network under **Advanced**. OpenConnect uses the gateway's routing policy.
+
+### Wi-Fi rules
+
+While disconnected, select **••• → Wi-Fi**. Choose **On listed Wi-Fi** for specific networks or **Outside trusted Wi-Fi** to skip the listed networks. Enter names exactly, separated by commas. Names containing commas are unsupported. Rules and names stay in local macOS preferences. Location access is requested when enabling a rule so macOS can provide the current network name.
+
+An exact match takes priority over an outside rule. If the name is unavailable or equally ranked rules conflict, Tunrook skips that rule-based connection. A rule can start an idle VPN and restrict automatic restarts. It does not switch an active tunnel or block manual connections. A Wi-Fi name alone does not establish a network's identity.
+
+### Inspect a connection
+
+Choose **Inspect** under the active profile to view the interface, counters, up to 128 matching routes and a snapshot of system DNS across all networks. Choose **Refresh** after a change. Policy-based IPsec may have no dedicated interface or route entries. **Test host** tries a TCP connection to the host and port you enter using current macOS routing. Success confirms that a service answered. It does not verify which path was used.
+
+### Moving a profile
+
+Choose **••• → Export** and save a new `.tunrook` file. On the other Mac, drag it onto **Import configuration**. Review the endpoint, supply missing keys and certificates, then choose **Import**. The original profile remains unchanged.
+
+Templates are plain text. They include network settings and may include usernames, gateway paths, peer public keys and internal addresses. Keep them private. Passwords, private keys, pre-shared keys, OpenVPN inline files and Wi-Fi rules are excluded. Only import templates you trust.
+
 ## Daily use in 0.5.0
 
 - **Import missing files.** If Tunrook cannot read a relative OpenVPN certificate or key, the import form lists the missing files together. Click each filename to choose its replacement, check the profile name and save. Only pick files you trust. Cancelling leaves the original files untouched.
-- **Profile actions.** While disconnected, click **•••** or right-click a profile. Choose **Edit**, **Remove** or **Connect at launch**. Selecting a startup profile replaces the previous selection. Choose **Disable auto-connect** to turn it off. A three-second delay lets you cancel. Launching with a configuration file skips automatic startup. Turn on **Launch at login** separately to run Tunrook at macOS login.
+- **Profile actions.** While disconnected, click **•••** or right-click a profile. Choose **Edit**, **Remove** or **At launch** (**Connect at launch** in 0.5.0). Selecting a startup profile replaces the previous selection. Click the checked action again to turn it off. A three-second delay lets you cancel. Launching with a configuration file skips automatic startup. Turn on **Launch at login** separately to run Tunrook at macOS login.
 - **Reconnect on network change** is optional. Tunrook watches local addresses on active physical network interfaces. After an address change it waits three seconds for the network to settle before restarting a previously confirmed tunnel. When offline, it waits for an address to return. A same-address Wi-Fi change may go undetected. OpenConnect and IPsec can also retry a reported tunnel loss. Stop cancels a pending restart. A new login or administrator prompt may appear.
 - **Activity** shows up to 25 completed connection attempts and 80 recent status events for the current app run. Duration and transfer appear when available. Choose **Copy diagnostics** to copy this history and app version. The report excludes raw engine output, names, addresses and credentials. Review the timestamps before sharing. **Clear** removes the in-app history. It does not erase the clipboard.
 - **Settings → Check for updates** contacts the public GitHub releases API on demand, including previews. **View release** opens the release in your browser. Installation is manual.
@@ -55,7 +89,7 @@ For manual setup, choose **+ New VPN → OpenVPN**.
 
 1. In **Server**, name the connection, enter the host and port, then choose UDP or TCP and the sign-in method.
 2. Select **Next** to open **Identity**. Choose a CA certificate or a PKCS#12 bundle. Add client credentials and a TLS key if your provider requires them. You can pick individual files from different folders.
-3. Optionally open **DNS** for a list of resolver IPs and split domains separated by commas. Leave both blank to use the server settings. Choose **Save profile**.
+3. Optionally open **Network** (**DNS** in 0.5.0) for a list of resolver IPs and split domains separated by commas. Leave both blank to use the server settings. Choose **Save profile**.
 
 <img src="images/openvpn.png" width="370" alt="OpenVPN Identity tab with certificate and TLS key pickers">
 

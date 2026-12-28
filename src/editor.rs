@@ -181,6 +181,13 @@ impl Fields {
                 writeln!(config, "key-direction {}", u8::from(self.get("tls") == "1")).unwrap();
             }
         }
+        if self.0.contains_key("routing") {
+            return routing::configure(&config, self);
+        }
+        self.append_dns(&mut config)?;
+        ovpn_config::parse(&config)
+    }
+    fn append_dns(&self, config: &mut String) -> Result<(), String> {
         let servers = self.get("dns");
         let routes = self.get("domains");
         if !servers.is_empty() {
@@ -200,7 +207,7 @@ impl Fields {
             }
             writeln!(config, "dns server 1 resolve-domains {}", values.join(" ")).unwrap();
         }
-        ovpn_config::parse(&config)
+        Ok(())
     }
 }
 fn save(kind: Option<Kind>, data: &[u8]) -> Result<Target, String> {
@@ -393,6 +400,59 @@ pub async fn import(
                     .map_err(|_| "Invalid file selection.")?,
             );
             break;
+        }
+    }
+}
+
+#[path = "routing.rs"]
+mod routing;
+
+pub async fn panel<T: Send + 'static>(
+    data: serde_json::Value,
+    cx: &AsyncApp,
+    apply: impl Fn(&HashMap<String, String>) -> Result<T, String> + Send + Sync + 'static,
+) -> Option<T> {
+    unsafe extern "C" {
+        fn show_panel(input: *const u8, len: usize);
+    }
+    let bytes = serde_json::to_vec(&data).ok()?;
+    unsafe {
+        show_panel(bytes.as_ptr(), bytes.len());
+    }
+    let apply = std::sync::Arc::new(apply);
+    loop {
+        cx.background_executor()
+            .timer(std::time::Duration::from_millis(70))
+            .await;
+        let mut len = 0;
+        let ptr = unsafe { editor_input(&mut len) };
+        if ptr.is_null() {
+            continue;
+        }
+        if len == 0 {
+            return None;
+        }
+        let input = Zeroizing::new(unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec());
+        let op = apply.clone();
+        let result = cx
+            .background_executor()
+            .spawn(async move {
+                let fields = Fields(serde_json::from_slice(&input).map_err(|_| "Invalid form.")?);
+                if fields.0.values().any(|v| v.chars().any(char::is_control)) {
+                    return Err("Remove line breaks and control characters.".into());
+                }
+                op(&fields.0)
+            })
+            .await;
+        match result {
+            Ok(item) => {
+                unsafe { editor_reply(std::ptr::null()) };
+                return Some(item);
+            }
+            Err(e) => {
+                let msg = CString::new(e).unwrap_or_default();
+                unsafe { editor_reply(msg.as_ptr()) };
+            }
         }
     }
 }

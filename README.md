@@ -23,7 +23,7 @@
 > [!IMPORTANT]
 > **Test release for Apple Silicon Macs running macOS 27.2 or later.** Built and tested locally on macOS 27.3. The app is ad-hoc signed, the PKG is unsigned, and neither download is notarized by Apple. macOS may block installation. See the [release notes](https://github.com/mikolajjucha/tunrook/releases/tag/v0.5.0) for limitations.
 
-**New in 0.5.0** · [Complete an OpenVPN import, connect at launch and review connection diagnostics](docs/profiles.md#daily-use-in-050). Right-click a profile or choose **•••** for more actions.
+**0.6.0 source preview** · [Choose VPN routes, set Wi-Fi rules and move profiles between Macs](docs/profiles.md#networking-in-060). The screenshots show 0.6.0 with sample data. The installer buttons still point to 0.5.0.
 
 ## Quick start
 
@@ -46,11 +46,21 @@ Quit Tunrook before switching versions. If you enabled the helper, disable it be
 
 <br clear="right">
 
+## Networking in 0.6.0
+
+| Profile actions | Connection inspector |
+| --- | --- |
+| <img src="docs/images/options.png" width="390" alt="Profile menu with Edit, At launch, Wi-Fi, Export and Remove"> | <img src="docs/images/inspect.png" width="390" alt="Active OpenVPN interface, routes, transfer counters and system DNS servers"> |
+| Choose **•••** to set a Wi-Fi rule or export a template without saved keys and passwords. | Choose **Inspect** while connected to see routes and system DNS, or test a TCP service. |
+
+For a work VPN that should carry only company traffic, open **OpenVPN → Network** and choose **Selected networks**. [See the example with split DNS](docs/profiles.md#networking-in-060).
+
 ## Which profile should I choose?
 
 | What you have | Choose in Tunrook | Setup guide |
 | --- | --- | --- |
 | OpenVPN `.ovpn` file | **Import configuration** | [Certificates, PKCS#12 and split DNS](docs/profiles.md#openvpn) |
+| Tunrook `.tunrook` template (0.6.0) | **Import configuration** | [Restore a template](docs/profiles.md#moving-a-profile) |
 | WireGuard `.conf` file | **Import configuration** | [Peers, routes and IPv6](docs/profiles.md#wireguard) |
 | FortiClient instructions with IKEv2, a pre-shared key and EAP | **FortiGate → IPsec VPN** | [IPsec with strongSwan](docs/profiles.md#ipsec) |
 | FortiGate SSL VPN address and port | **FortiGate → SSL VPN** | [OpenConnect](docs/profiles.md#openconnect) |
@@ -65,6 +75,8 @@ You can also configure **OpenVPN** or **WireGuard** manually. Both FortiGate opt
 - **IPsec** stores the pre-shared key with the profile. You can remember the EAP password separately.
 - **OpenConnect** saves the gateway address, optional name and protocol locally. Keep secrets out of gateway URLs.
 - **[Remember in Keychain](docs/profiles.md#saved-sign-ins)** is off by default. Save reusable credentials after a successful connection. Choose **⚙ → Saved sign-ins → Forget** to clear them.
+- **Wi-Fi rules** keep network names in local macOS preferences. Enabling a rule requests location access to read the current Wi-Fi name.
+- **Exported templates** omit passwords, private keys and certificate files. They can still reveal usernames, internal addresses and gateway paths. Share them privately.
 - **Tunnel helpers** run with administrator privileges. Use trusted local builds. The optional helper is registered with macOS only when enabled in Settings.
 
 See the [profile guide](docs/profiles.md) for certificate paths, temporary files, DNS behavior and protocol limitations.

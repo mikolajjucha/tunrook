@@ -208,3 +208,33 @@ uint64_t physical_network(void) {
     freeifaddrs(list);
     return signature;
 }
+
+#import <CoreLocation/CoreLocation.h>
+#import <CoreWLAN/CoreWLAN.h>
+static CLLocationManager *location;
+void wifi_access(void) {
+    if (!bundled())
+        return;
+    if (!location)
+        location = [CLLocationManager new];
+    if (location.authorizationStatus == kCLAuthorizationStatusNotDetermined)
+        [location requestWhenInUseAuthorization];
+}
+int wifi_current(char *buf, size_t len) {
+    @autoreleasepool {
+        NSString *ssid = CWWiFiClient.sharedWiFiClient.interface.ssid;
+        return ssid.length && [ssid getCString:buf maxLength:len encoding:NSUTF8StringEncoding];
+    }
+}
+int wifi_rule(const char *idString, const char *write, char *buf, size_t len) {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSString *key = [@"wifi." stringByAppendingString:identifier(idString)];
+    if (write) {
+        if (*write)
+            [d setObject:@(write) forKey:key];
+        else
+            [d removeObjectForKey:key];
+        return 1;
+    }
+    return [[d stringForKey:key] getCString:buf maxLength:len encoding:NSUTF8StringEncoding];
+}

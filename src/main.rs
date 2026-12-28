@@ -1,11 +1,14 @@
 mod activity;
 mod credentials;
 mod desktop;
+mod transfer;
+mod wifi;
 unsafe extern "C" {
     fn broker_status() -> i32;
     fn broker_change(enable: i32) -> i32;
 }
 mod editor;
+mod inspect;
 mod ipsec;
 mod ipsec_config;
 mod runtime;
@@ -30,6 +33,8 @@ use std::time::Duration;
 #[derive(Default)]
 struct Dashboard {
     menu: menu::Menu,
+    wifi: wifi::Wifi,
+    inspector: inspect::Inspector,
     options: Option<Target>,
     activity: bool,
     updates: activity::Updates,
@@ -119,6 +124,7 @@ impl Dashboard {
                         v.error = revision.warning;
                         let new = revision.target;
                         if old != new {
+                            v.wifi.migrate(&old, Some(&new));
                             let rank = v.desktop.rank(&old);
                             v.desktop.update(&old, 3);
                             if rank & 4 != 0 {
@@ -181,6 +187,7 @@ impl Dashboard {
             return;
         }
         self.desktop.cancel();
+        self.wifi.importing();
         let picker = dropped.is_none().then(|| {
             cx.prompt_for_paths(PathPromptOptions {
                 files: true,
@@ -200,14 +207,24 @@ impl Dashboard {
                 },
             };
             let result = match selected {
-                Ok(Some(path)) => editor::import(path, cx).await,
+                Ok(Some(path)) if transfer::matches(&path) => transfer::import(path, cx).await,
+                Ok(Some(path)) => editor::import(path, cx)
+                    .await
+                    .map(|r| r.map(|(k, n)| Target::Imported(k, n))),
                 Ok(None) => Ok(None),
                 Err(e) => Err(e),
             };
             let _ = this.update(cx, |v, cx| {
                 v.editing = false;
                 match result {
-                    Ok(Some((kind, name))) => {
+                    Ok(Some(Target::OpenConnect(g))) => {
+                        v.activity = false;
+                        v.show_system = false;
+                        v.setup = Setup::Connections;
+                        v.gateways.push(g);
+                        v.error = None;
+                    }
+                    Ok(Some(Target::Imported(kind, name))) => {
                         v.activity = false;
                         v.show_system = false;
                         v.options = None;
@@ -251,6 +268,7 @@ impl Dashboard {
                         cx.notify();
                         return;
                     }
+                    v.wifi.migrate(&target, None);
                     v.desktop.update(&target, 3);
                     match target {
                         Target::OpenConnect(g) => {
@@ -359,6 +377,33 @@ impl Dashboard {
         }
         line
     }
+    fn export_template(&mut self, target: Target, cx: &mut Context<Self>) {
+        let Some(home) = std::env::home_dir() else {
+            return;
+        };
+        let picker = cx.prompt_for_new_path(&home, Some("Profile.tunrook"));
+        self.editing = true;
+        cx.spawn(async move |this, cx| {
+            let result = match picker.await {
+                Ok(Ok(Some(mut path))) => {
+                    if !transfer::matches(&path) {
+                        path.as_mut_os_string().push(".tunrook");
+                    }
+                    cx.background_executor()
+                        .spawn(async move { transfer::write(&target, &path) })
+                        .await
+                }
+                Ok(Ok(None)) => Ok(()),
+                _ => Err("Could not open save dialog.".into()),
+            };
+            let _ = this.update(cx, |v, cx| {
+                v.editing = false;
+                v.error = result.err();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
     fn show_options(&mut self, target: Target, cx: &mut Context<Self>) {
         if self.editing || self.session.is_some() || self.waiting() {
             return;
@@ -373,6 +418,8 @@ impl Dashboard {
     fn profile_controls(&self, item: Target, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let auto = self.desktop.rank(&item) & 4 != 0;
         let edit = item.clone();
+        let wifi = item.clone();
+        let export = item.clone();
         let startup = item.clone();
         let controls = div()
             .flex()
@@ -390,11 +437,7 @@ impl Dashboard {
             .child(
                 action(
                     ("auto", i),
-                    if auto {
-                        "Disable auto-connect"
-                    } else {
-                        "Connect at launch"
-                    },
+                    if auto { "At launch ✓" } else { "At launch" },
                     if auto { GREEN } else { BLUE },
                 )
                 .on_click(cx.listener(move |v, _, _, cx| {
@@ -403,6 +446,23 @@ impl Dashboard {
                     cx.notify();
                 })),
             )
+            .child(
+                action(
+                    ("wifi", i),
+                    "Wi-Fi",
+                    if self.wifi.has(&item) { GREEN } else { BLUE },
+                )
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.options = None;
+                    v.wifi_editor(wifi.clone(), cx);
+                })),
+            )
+            .child(action(("export", i), "Export", BLUE).on_click(cx.listener(
+                move |v, _, _, cx| {
+                    v.options = None;
+                    v.export_template(export.clone(), cx);
+                },
+            )))
             .child(div().flex_1())
             .child(remove_button(i).on_click(cx.listener(move |v, _, _, cx| {
                 v.options = None;
@@ -510,6 +570,7 @@ impl Dashboard {
         }
         view.desktop.init();
         for target in view.targets() {
+            view.wifi.load(&target);
             view.desktop.update(&target, 0);
         }
         if view.error.is_none() && !view.unreadable {
@@ -536,6 +597,10 @@ impl Dashboard {
                             let result = session.poll();
                             for sample in session.samples.try_iter() {
                                 view.desktop.sample(sample);
+                            }
+                            if result.as_ref().ok() != Some(&true) || session.status == "Stopping…"
+                            {
+                                view.inspector.close();
                             }
                             if old != session.status {
                                 view.desktop.history.event(session.status);
@@ -766,6 +831,16 @@ impl Render for Dashboard {
                     .child("Choose New VPN to add a server or import a file."),
             );
         }
+        if self.wifi.unavailable {
+            list = list.child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .text_size(px(11.))
+                    .text_color(rgb(AMBER))
+                    .child("Wi-Fi rules paused. Check Wi-Fi and Location access."),
+            );
+        }
         if self.waiting() {
             list = list.child(heading(self.desktop.pending_label()).child(
                 action("cancel-wake", "Cancel", RED).on_click(cx.listener(|v, _, _, cx| {
@@ -792,7 +867,14 @@ impl Render for Dashboard {
                         .bg(rgb(0x212d2b))
                         .text_size(px(11.))
                         .text_color(rgb(GREEN))
-                        .child(info.clone()),
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(div().flex_1().min_w_0().truncate().child(info.clone()))
+                        .child(
+                            action("inspect", "Inspect", BLUE)
+                                .on_click(cx.listener(|v, _, _, cx| v.inspect(cx))),
+                        ),
                 );
             }
         }
@@ -1023,7 +1105,9 @@ impl Render for Dashboard {
             .bg(rgb(BG))
             .text_color(rgb(0xdcdfe6))
             .text_size(px(13.))
-            .child(if self.activity {
+            .child(if self.inspector.open {
+                self.inspect_page(cx)
+            } else if self.activity {
                 self.activity_page(cx)
             } else if !self.show_system
                 && self.setup != Setup::Connections
@@ -1086,6 +1170,7 @@ impl Render for Dashboard {
                         if self.activity { BLUE } else { MUTED },
                     )
                     .on_click(cx.listener(|v, _, _, cx| {
+                        v.inspector.close();
                         v.activity = !v.activity;
                         v.options = None;
                         cx.notify();
@@ -1098,6 +1183,7 @@ impl Render for Dashboard {
                         .on_click(cx.listener(|v, _, _, cx| {
                             v.activity = false;
                             v.options = None;
+                            v.inspector.close();
                             v.show_system = !v.show_system;
                             if v.show_system {
                                 v.desktop.refresh();

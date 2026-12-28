@@ -45,6 +45,8 @@ fn main() {
         .include(format!("{lib}/include"))
         .flag("-fobjc-arc")
         .compile("form");
+    println!("cargo:rustc-link-lib=framework=CoreWLAN");
+    println!("cargo:rustc-link-lib=framework=CoreLocation");
     println!("cargo:rustc-link-lib=framework=AppKit");
     println!("cargo:rustc-link-lib=framework=Security");
     println!("cargo:rustc-link-lib=framework=ServiceManagement");

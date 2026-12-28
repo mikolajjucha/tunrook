@@ -55,7 +55,7 @@ impl Gateway {
             .find(|p| p.0 == self.protocol)
             .map_or("Unknown", |p| p.1)
     }
-    fn new(protocol: &str, input: &str) -> Result<Self, String> {
+    pub(super) fn new(protocol: &str, input: &str) -> Result<Self, String> {
         let address = input
             .trim()
             .strip_prefix("https://")

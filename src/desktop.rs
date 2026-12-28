@@ -15,7 +15,9 @@ pub fn enqueue(urls: Vec<String>) {
 fn file(url: &str) -> Result<PathBuf, String> {
     let url = url::Url::parse(url).map_err(|_| "Invalid file URL.")?;
     let path = url.to_file_path().map_err(|_| "Choose a local VPN file.")?;
-    Kind::from_path(&path)?;
+    if !crate::transfer::matches(&path) {
+        Kind::from_path(&path)?;
+    }
     Ok(path)
 }
 
@@ -77,7 +79,7 @@ unsafe extern "C" {
 }
 
 impl Target {
-    fn id(&self) -> String {
+    pub fn id(&self) -> String {
         match self {
             Self::Imported(k, n) => format!("{}:{n}", *k as i32),
             Self::OpenConnect(g) => g.login_id(),
@@ -139,6 +141,13 @@ impl Desktop {
                 stats.last = (0, 0);
             }
             stats.source = Some(sample);
+        }
+    }
+    pub fn schedule_wifi(&mut self, t: Target, due: Instant) {
+        if self.resume.is_none() || self.startup {
+            self.resume = Some(t);
+            self.startup = true;
+            self.due = Some(due);
         }
     }
     pub fn launch(&mut self, targets: Vec<Target>) {
@@ -269,6 +278,16 @@ impl Desktop {
         }
         false
     }
+    pub fn interface(&self) -> Option<String> {
+        let stats = self.stats.as_ref().filter(|s| s.visible)?;
+        Some(match &stats.source {
+            Some(Sample::SecurityAssociation(..)) => "Policy-based IPsec".into(),
+            _ => stats
+                .link
+                .clone()
+                .unwrap_or_else(|| "Interface not identified".into()),
+        })
+    }
     fn ready(&self) -> bool {
         self.stats.as_ref().is_some_and(|s| s.visible)
     }
@@ -308,6 +327,9 @@ impl Dashboard {
     }
     pub fn desktop_tick(&mut self, tick: u32, cx: &mut Context<Self>) {
         let power = unsafe { desktop_power() };
+        if (tick % 4 == 1 || power & 2 != 0) && (!self.desktop.sleeping || power & 2 != 0) {
+            self.wifi_tick(cx);
+        }
         if power & 1 != 0 {
             self.desktop.sleeping = true;
         }
@@ -366,6 +388,11 @@ impl Dashboard {
             }
             if !self.desktop.sleeping
                 && self.desktop.due.is_some_and(|d| Instant::now() >= d)
+                && !self
+                    .desktop
+                    .resume
+                    .as_ref()
+                    .is_some_and(|t| self.wifi.pending(t))
                 && let Some(target) = self.desktop.resume.take()
             {
                 if self.desktop.network_pending {
@@ -377,7 +404,12 @@ impl Dashboard {
                     "Reconnecting"
                 });
                 self.desktop.cancel();
-                if self.targets().contains(&target) {
+                cx.notify();
+                if self.targets().contains(&target)
+                    && self.wifi.permits(&target)
+                    && (!self.wifi.has(&target)
+                        || self.wifi.choose(self.targets()).as_ref() == Some(&target))
+                {
                     self.toggle(target, cx);
                 }
             } else if let Some(url) = FILES.with_borrow_mut(|q| q.pop_front()) {

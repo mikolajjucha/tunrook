@@ -1,0 +1,265 @@
+use crate::{BLUE, Dashboard, LINE, MUTED, action, editor, heading};
+use gpui::{prelude::*, *};
+use std::{
+    net::{TcpStream, ToSocketAddrs},
+    process::Command,
+    time::Duration,
+};
+#[derive(Default)]
+pub struct Inspector {
+    pub open: bool,
+    generation: u64,
+    pub interface: String,
+    pub routes: Vec<String>,
+    pub dns: Vec<String>,
+    pub result: Option<String>,
+}
+impl Inspector {
+    pub fn close(&mut self) {
+        *self = Self {
+            generation: self.generation + 1,
+            ..Self::default()
+        };
+    }
+}
+fn lines(tool: &str, args: &[&str]) -> String {
+    Command::new(tool)
+        .args(args)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+}
+fn routes(table: &str, device: &str) -> Vec<String> {
+    table
+        .lines()
+        .filter_map(|line| {
+            let mut cols = line.split_ascii_whitespace();
+            let destination = cols.next()?;
+            (cols.nth(2) == Some(device)).then(|| destination.to_owned())
+        })
+        .take(128)
+        .collect()
+}
+fn resolvers(data: &str) -> Vec<String> {
+    let mut list = vec![];
+    for block in data.split("resolver #") {
+        let mut suffix = "Default";
+        for line in block.lines() {
+            let Some((key, value)) = line.split_once(" : ") else {
+                continue;
+            };
+            if key.trim() == "domain" {
+                suffix = value.trim();
+            }
+            if key.trim().starts_with("nameserver[") {
+                let entry = format!("{suffix}  ·  {}", value.trim());
+                if !list.contains(&entry) {
+                    list.push(entry);
+                }
+            }
+        }
+        if list.len() >= 64 {
+            break;
+        }
+    }
+    list
+}
+fn probe(host: &str, port: u16) -> String {
+    let Ok(mut addresses) = (host, port).to_socket_addrs() else {
+        return "Could not resolve this name.".into();
+    };
+    if addresses
+        .by_ref()
+        .take(4)
+        .any(|a| TcpStream::connect_timeout(&a, Duration::from_secs(2)).is_ok())
+    {
+        format!("TCP {port} reachable")
+    } else {
+        format!("TCP {port} unreachable. Check the port and routes.")
+    }
+}
+impl Dashboard {
+    pub fn inspect(&mut self, cx: &mut Context<Self>) {
+        let Some(device) = self.desktop.interface() else {
+            return;
+        };
+        self.inspector.close();
+        self.inspector.open = true;
+        self.inspector.interface = device.clone();
+        let generation = self.inspector.generation;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (routes, dns) = cx
+                .background_executor()
+                .spawn(async move {
+                    let table = lines("/usr/sbin/netstat", &["-rn"]);
+                    let dns = lines("/usr/sbin/scutil", &["--dns"]);
+                    (routes(&table, &device), resolvers(&dns))
+                })
+                .await;
+            let _ = this.update(cx, |v, cx| {
+                if v.inspector.generation == generation {
+                    v.inspector.routes = routes;
+                    v.inspector.dns = dns;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+    fn test_host(&mut self, cx: &mut Context<Self>) {
+        if self.editing
+            || self.inspector.result.as_deref() == Some("Testing…")
+            || self.desktop.interface().is_none()
+        {
+            return;
+        }
+        self.editing = true;
+        let generation = self.inspector.generation;
+        let form = serde_json::json!({
+            "title":"Test a service","action":"Test",
+            "info":"Tests a TCP connection using macOS routing. Success confirms reachability. It does not identify the network path or send login details.",
+            "controls":[["text","host","Host or IP address","intranet.example.com",""],["text","port","TCP port","443","443"]]
+        });
+        cx.spawn(async move |this, cx| {
+            let input = editor::panel(form, cx, |fields| {
+                let host = fields["host"].trim();
+                if !crate::wg_config::hostname(host) && host.parse::<std::net::IpAddr>().is_err() {
+                    return Err("Enter a hostname or IP address.".into());
+                }
+                let port = fields["port"]
+                    .trim()
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|v| *v != 0)
+                    .ok_or("Enter a port from 1 to 65535.")?;
+                Ok((host.to_owned(), port))
+            })
+            .await;
+            let valid = this
+                .update(cx, |v, cx| {
+                    v.editing = false;
+                    let active =
+                        generation == v.inspector.generation && v.desktop.interface().is_some();
+                    if active && input.is_some() {
+                        v.inspector.result = Some("Testing…".into());
+                    }
+                    cx.notify();
+                    active
+                })
+                .unwrap_or(false);
+            if valid && let Some((host, port)) = input {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { probe(&host, port) })
+                    .await;
+                let _ = this.update(cx, |v, cx| {
+                    if generation == v.inspector.generation {
+                        v.inspector.result = Some(result);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+    pub fn inspect_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let info = &self.inspector;
+        let mut page = div()
+            .id("inspect-page")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .text_size(px(12.))
+            .child(
+                heading("Connection").child(
+                    div()
+                        .flex()
+                        .child(
+                            action("test-service", "Test host", BLUE)
+                                .on_click(cx.listener(|v, _, _, cx| v.test_host(cx))),
+                        )
+                        .child(
+                            action("refresh-network", "Refresh", MUTED)
+                                .on_click(cx.listener(|v, _, _, cx| v.inspect(cx))),
+                        )
+                        .child(action("close-network", "Done", BLUE).on_click(cx.listener(
+                            |v, _, _, cx| {
+                                v.inspector.close();
+                                cx.notify();
+                            },
+                        ))),
+                ),
+            )
+            .child(
+                div().px_3().py_2().child(info.interface.clone()).child(
+                    div()
+                        .text_color(rgb(MUTED))
+                        .child(self.desktop.detail.clone().unwrap_or_default()),
+                ),
+            );
+        if let Some(result) = &info.result {
+            page = page.child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .text_color(rgb(BLUE))
+                    .child(result.clone()),
+            );
+        }
+        for (title, rows) in [
+            ("Interface routes", &info.routes),
+            ("System DNS · all networks", &info.dns),
+        ] {
+            page = page.child(heading(title));
+            if rows.is_empty() {
+                page = page.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_color(rgb(MUTED))
+                        .child("No matching entries."),
+                );
+            }
+            for row in rows {
+                page = page.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .border_b_1()
+                        .border_color(rgb(LINE))
+                        .child(row.clone()),
+                );
+            }
+        }
+        page.into_any_element()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{probe, resolvers, routes};
+    #[test]
+    fn scope_network_data() {
+        assert_eq!(
+            routes(
+                "default a UG en0\n10/8 b UG utun2\n10/8 c UG utun20",
+                "utun2"
+            ),
+            ["10/8"]
+        );
+        assert_eq!(
+            resolvers(
+                "resolver #1\n domain : corp.test\n nameserver[0] : 10.1.1.1\nresolver #2\n nameserver[0] : ::1"
+            ),
+            ["corp.test  ·  10.1.1.1", "Default  ·  ::1"]
+        );
+    }
+    #[test]
+    fn test_loopback_service() {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = socket.local_addr().unwrap().port();
+        assert_eq!(probe("127.0.0.1", port), format!("TCP {port} reachable"));
+    }
+}

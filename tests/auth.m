@@ -20,6 +20,30 @@ static void paste_fixture(NSTextField *field, NSString *value) {
 }
 
 static void check_editors(NSWindow *window) {
+    NSData *fixture = [NSJSONSerialization dataWithJSONObject:@{
+        @"title" : @"Import template",
+        @"action" : @"Import",
+        @"info" : @"Test",
+        @"controls" : @[
+            @[ @"choice", @"when", @"Connect", @[ @"Off", @"Office" ], @1 ],
+            @[ @"text", @"secret1", @"Private key", @"Paste key", @"" ]
+        ]
+    }
+                                                      options:0
+                                                        error:nil];
+    show_panel(fixture.bytes, fixture.length);
+    assert(editor.window == window &&
+           [editor.fields[@"secret1"] isKindOfClass:NSSecureTextField.class]);
+    assert([(NSPopUpButton *)editor.fields[@"when"] indexOfSelectedItem] == 1);
+    cancel_login();
+    display_editor(1, @{@"name" : @"Office", @"rows" : @[], @"network" : @YES});
+    assert(editor.tabs.segmentCount == 2 && editor.fields[@"routing"] &&
+           editor.fields[@"resolver"]);
+    editor.tabs.selectedSegment = 1;
+    [editor selectSection:editor.tabs];
+    paste_fixture((NSTextField *)editor.fields[@"networks"], @"10.8.0.0/16");
+    assert([editor submit]);
+    editor_reply(NULL);
     for (int kind = 0; kind < 5; kind++) {
         NSRect original = window.frame;
         show_editor(kind);

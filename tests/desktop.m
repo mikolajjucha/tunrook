@@ -6,6 +6,11 @@ int main(void) {
         // The test executable has its own defaults domain. Never register login items.
         assert(!bundled());
         desktop_install();
+        char buffer[128] = {0};
+        assert(wifi_rule("fixture", "dummy", NULL, 0));
+        assert(wifi_rule("fixture", NULL, buffer, sizeof(buffer)) && !strcmp(buffer, "dummy"));
+        assert(wifi_rule("fixture", "", NULL, 0));
+        assert(!wifi_rule("fixture", NULL, buffer, sizeof(buffer)));
         NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
         [center postNotificationName:NSWorkspaceWillSleepNotification object:nil];
         [center postNotificationName:NSWorkspaceDidWakeNotification object:nil];
