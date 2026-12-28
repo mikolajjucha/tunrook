@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>macOS · Apple Silicon · Source v0.8.1 · Downloads v0.8.0 preview</strong><br>
+  <strong>macOS · Apple Silicon · Source v0.8.2 · Downloads v0.8.0 preview</strong><br>
   OpenVPN, WireGuard, OpenConnect and IPsec in one menu bar app.
 </p>
 
@@ -22,6 +22,8 @@
 
 > [!IMPORTANT]
 > **Test release for Apple Silicon Macs running macOS 27.2 or later.** Built and tested locally on macOS 27.3. The app is ad-hoc signed, the PKG is unsigned, and neither download is notarized by Apple. macOS may block installation. See the [release notes](https://github.com/mikolajjucha/tunrook/releases/tag/v0.8.0) for limitations.
+
+**New in 0.8.2** · See live transfer speed in **Inspect**, cancel a pending connection and spot missing fields while setting up a profile.
 
 **New in 0.8.1** · Version tags now trigger macOS tests, installer builds and checksum verification before publication.
 
@@ -66,8 +68,8 @@ Use **Quick Connect** in the menu bar to search profiles. When connected, the sa
 
 | Profile actions | Connection inspector |
 | --- | --- |
-| <img src="docs/images/options.png" width="390" alt="Profile menu with Edit, Export, Remove, At launch, Wi-Fi and Recovery"> | <img src="docs/images/inspect.png" width="390" alt="Active OpenVPN interface, routes, transfer counters and system DNS servers"> |
-| Choose **•••** to set a Wi-Fi rule or export a template without saved keys and passwords. | Choose **Inspect** while connected to see routes and system DNS, or test a TCP service. |
+| <img src="docs/images/options.png" width="390" alt="Profile menu with Edit, Export, Remove, At launch, Wi-Fi and Recovery"> | <img src="docs/images/inspect.png" width="390" alt="Active OpenVPN interface, routes, live transfer graph and system DNS servers"> |
+| Choose **•••** to set a Wi-Fi rule or export a template without saved keys and passwords. | Choose **Inspect** while connected to see transfer speed, routes and system DNS, or test a TCP service. |
 
 For a work VPN that should carry only company traffic, open **OpenVPN → Network** and choose **Selected networks**. [See the example with split DNS](docs/profiles.md#networking-in-060).
 

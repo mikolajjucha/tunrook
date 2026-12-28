@@ -21,7 +21,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>Tunrook</string>
 <key>CFBundleIdentifier</key><string>io.github.mikolajjucha.tunrook</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>81</string>
+<key>CFBundleVersion</key><string>82</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>NSLocationUsageDescription</key><string>Read the current Wi-Fi name for your VPN automation rules.</string>
 <key>NSLocationWhenInUseUsageDescription</key><string>Read the current Wi-Fi name for your VPN automation rules.</string>

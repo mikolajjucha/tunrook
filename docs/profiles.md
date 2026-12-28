@@ -45,7 +45,9 @@ An exact match takes priority over an outside rule. If the name is unavailable o
 
 ### Inspect a connection
 
-While connected, choose **Inspect** to view the interface, counters, up to 128 matching routes and a snapshot of system DNS across all networks. Choose **Refresh** after a change. Policy-based IPsec may have no dedicated interface or route entries. **Test host** tries a TCP connection to the host and port you enter using current macOS routing. Success confirms that a service answered. It does not verify which path was used.
+Use **Cancel** while connecting or **Stop** once the tunnel is active. Wait for **Stopping…** to finish before starting another VPN.
+
+While connected, choose **Inspect** to view the interface, counters, up to 128 matching routes and a snapshot of system DNS across all networks. The **Up + down** graph shows the last 32 available speed samples, scaled to the highest rate in that window. **Measuring…** means the first reading is pending. **Rate unavailable** means the tunnel has no usable counters. Zero traffic can be normal for an idle tunnel. Choose **Refresh** after a routing or DNS change. Policy-based IPsec may have no dedicated interface or route entries. **Test host** tries a TCP connection to the host and port you enter using current macOS routing. Success confirms that a service answered. It does not verify which path was used.
 
 ### Moving a profile
 
