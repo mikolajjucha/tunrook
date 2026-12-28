@@ -23,7 +23,7 @@
 > [!IMPORTANT]
 > **Test release for Apple Silicon Macs running macOS 27.2 or later.** Built and tested locally on macOS 27.3. The app is ad-hoc signed, the PKG is unsigned, and neither download is notarized by Apple. macOS may block installation. See the [release notes](https://github.com/mikolajjucha/tunrook/releases/tag/v0.6.0) for limitations.
 
-**New in 0.6.0** · [Choose VPN routes, set Wi-Fi rules and move profiles between Macs](docs/profiles.md#networking-in-060). The screenshots show 0.6.0 with sample data.
+**0.7.0 source preview** · [Quick Connect, timed pauses, recovery and OpenVPN MFA](docs/profiles.md#connection-recovery-in-070). The downloads above are 0.6.0. Screenshots use sample data.
 
 ## Quick start
 
@@ -46,11 +46,25 @@ Quit Tunrook before switching versions. If you enabled the helper, disable it be
 
 <br clear="right">
 
+## Connection recovery in 0.7.0
+
+<img align="right" src="docs/images/recovery.png" width="330" alt="Profile recovery settings with timed retries, a TCP service check and an optional WireGuard backup">
+
+Choose **••• → Recovery** while disconnected. Turn on retries for a connection you want to keep running. To monitor access to a work service, enter its hostname and TCP port.
+
+Leave **Backup VPN** set to **None** for alerts only. If you choose a backup, three missed checks can disconnect the current VPN and start the backup. A service outage alone can trigger this change.
+
+Use **Quick Connect** in the menu bar to search profiles. When connected, the same menu shows transfer rates and lets you pause for 5, 15 or 60 minutes.
+
+[How recovery works and when it stops](docs/profiles.md#connection-recovery-in-070)
+
+<br clear="right">
+
 ## Networking in 0.6.0
 
 | Profile actions | Connection inspector |
 | --- | --- |
-| <img src="docs/images/options.png" width="390" alt="Profile menu with Edit, At launch, Wi-Fi, Export and Remove"> | <img src="docs/images/inspect.png" width="390" alt="Active OpenVPN interface, routes, transfer counters and system DNS servers"> |
+| <img src="docs/images/options.png" width="390" alt="Profile menu with Edit, At launch, Wi-Fi, Recovery, Export and Remove"> | <img src="docs/images/inspect.png" width="390" alt="Active OpenVPN interface, routes, transfer counters and system DNS servers"> |
 | Choose **•••** to set a Wi-Fi rule or export a template without saved keys and passwords. | Choose **Inspect** while connected to see routes and system DNS, or test a TCP service. |
 
 For a work VPN that should carry only company traffic, open **OpenVPN → Network** and choose **Selected networks**. [See the example with split DNS](docs/profiles.md#networking-in-060).
@@ -75,6 +89,7 @@ You can also configure **OpenVPN** or **WireGuard** manually. Both FortiGate opt
 - **IPsec** stores the pre-shared key with the profile. You can remember the EAP password separately.
 - **OpenConnect** saves the gateway address, optional name and protocol locally. Keep secrets out of gateway URLs.
 - **[Remember in Keychain](docs/profiles.md#saved-sign-ins)** is off by default. Save reusable credentials after a successful connection. Choose **⚙ → Saved sign-ins → Forget** to clear them.
+- **Recovery** keeps the optional service address, port and backup identifier in local preferences. Service checks connect to the configured endpoint using macOS routing.
 - **Wi-Fi rules** keep network names in local macOS preferences. Enabling a rule requests location access to read the current Wi-Fi name.
 - **Exported templates** omit passwords, private keys and certificate files. They can still reveal usernames, internal addresses and gateway paths. Share them privately.
 - **Tunnel helpers** run with administrator privileges. Use trusted local builds. The optional helper is registered with macOS only when enabled in Settings.

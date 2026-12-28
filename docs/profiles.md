@@ -2,6 +2,23 @@
 
 [Back to Tunrook](../README.md) · [IPsec](#ipsec) · [OpenVPN](#openvpn) · [WireGuard](#wireguard) · [OpenConnect](#openconnect) · [System VPN](#system-vpn)
 
+## Connection recovery in 0.7.0
+
+All recovery options start off. Open **••• → Recovery** on a disconnected profile.
+
+- **Smart reconnect** retries after 3, 10 and 30 seconds when a previously working tunnel reports a network loss. Two minutes of stable connection reset the retry budget. Initial sign-in errors, credential rejection, cancellation and configuration errors stop the sequence. A VPN engine may handle its own reconnects before Tunrook sees a failure.
+- **Service to check** is optional. Choose one service you have permission to contact. Tunrook attempts a TCP connection about every 30 seconds while connected. No application data is sent. DNS resolution and TCP use the system routes and may go outside the tunnel. A successful check alone cannot confirm the VPN path.
+- **Backup VPN** can replace the current connection after three consecutive failed checks or when all retries run out. With **None**, failed checks leave the tunnel alone. Choose a trusted backup that provides the access you need. Tunrook stops the current tunnel before starting the backup. Traffic can pass outside the VPN during this gap. Wi-Fi rules still apply. The backup may require sign-in, MFA or administrator approval. Tunrook will not follow a chain of backups.
+- **Stop**, **Disconnect** or **Cancel** clears a pending attempt. A separate Wi-Fi rule can connect again on a later network change. Recovery settings are local and excluded from exported templates.
+
+### Menu bar and Activity
+
+Choose **Quick Connect** while disconnected. Type a profile name or protocol, move with the arrow keys and press Return. Enable the optional global shortcut **⌃⌥V** in Settings. With an active tunnel, the shortcut opens Tunrook instead.
+
+The menu shows elapsed time and a chart of combined received and sent bytes per second when counters are available. Choose **Reconnect**, **Disconnect** or **Pause VPN** for 5, 15 or 60 minutes. The VPN is disconnected during a pause. Keep Tunrook running to resume automatically. **Resume now** ends the timer early. **Cancel** stays disconnected.
+
+**Activity** shows recent events and session summaries. Enable **Connection notifications** in Settings for alerts including retries, unreachable services, backup connections and recognized verification prompts. The app can still request credentials in its window.
+
 ## Networking in 0.6.0
 
 <img align="right" src="images/network.png" width="340" alt="OpenVPN Network tab with two selected networks, a DNS resolver and a split domain">
@@ -95,6 +112,12 @@ For manual setup, choose **+ New VPN → OpenVPN**.
 
 Already have a profile? Choose **Import configuration** (.ovpn) and select a trusted UTF-8 client profile. The filename becomes the profile name. **••• → Remove** removes the saved copy from the macOS login Keychain. WireGuard and OpenVPN can use the same name.
 
+### OpenVPN MFA in 0.7.0
+
+For a server using OpenVPN static challenge (SCRV1), import a profile containing `auth-user-pass` and `static-challenge`, or select **Password + MFA (static challenge)** in the manual setup form. Enter the reusable password first, then the one-time code in the masked verification field. Only the reusable login can be remembered in Keychain. Tunrook replaces imported challenge text with a generic prompt.
+
+If your provider asks you to append a token to your password, use the standard password option and leave **Remember in Keychain** off.
+
 ### Certificates and keys
 
 For pfSense exports, keep the `.ovpn`, `.p12` and TLS key files together and import only the `.ovpn`. A quoted certificate name such as `verify-x509-name "openvpn-server" name` keeps its verification mode. Lines starting with `#` are comments and do not install routes.
@@ -112,7 +135,7 @@ tls-auth ta.key 1
 - Use PEM certificates and keys, or `pkcs12 client.p12` in place of the certificate/key pair. External `tls-crypt` and `tls-crypt-v2` keys are supported too.
 - Tunrook embeds the files during import, before requesting administrator access. The combined profile must fit in 256 KB. Originals are untouched. Remove and reimport to pick up renewed certificates.
 - **Connect** requests macOS authorization unless the optional helper is active. A helper checks the self-contained profile again and passes it to OpenVPN via stdin. OpenVPN verifies certificate contents and the server role. For `auth-user-pass` without a filename or an encrypted private key, enter credentials in the Tunrook window. You can [remember them in Keychain](#saved-sign-ins).
-- Credential files, TAP, custom scripts, plugins and unrecognized directives are rejected. Separate MFA challenges and OpenVPN browser login are unsupported.
+- Credential files, TAP, custom scripts, plugins and unrecognized directives are rejected. OpenVPN browser login and dynamic challenge messages are unsupported.
 
 ### DNS
 
