@@ -1,3 +1,4 @@
+mod credentials;
 mod editor;
 mod ipsec;
 mod ipsec_config;
@@ -27,6 +28,7 @@ struct Dashboard {
     ovpn: Vec<String>,
     setup: Setup,
     show_system: bool,
+    saved: Vec<Target>,
     system_menu: bool,
     gateways: Vec<openconnect::Gateway>,
     session: Option<session::Session>,
@@ -182,6 +184,11 @@ impl Dashboard {
             let _ = this.update(cx, |v, cx| {
                 v.editing = false;
                 if remove && !v.session.as_ref().is_some_and(|s| s.gateway == target) {
+                    if let Err(e) = target.forget_login() {
+                        v.error = Some(e);
+                        cx.notify();
+                        return;
+                    }
                     match target {
                         Target::OpenConnect(g) => {
                             let mut rows = v.gateways.clone();
@@ -203,6 +210,20 @@ impl Dashboard {
         .detach();
     }
 
+    fn refresh_saved(&mut self) {
+        self.saved = self
+            .ovpn
+            .iter()
+            .map(|n| Target::Imported(Kind::OpenVpn, n.clone()))
+            .chain(
+                self.ipsec
+                    .iter()
+                    .map(|n| Target::Imported(Kind::Ipsec, n.clone())),
+            )
+            .chain(self.gateways.iter().cloned().map(Target::OpenConnect))
+            .filter(Target::has_login)
+            .collect();
+    }
     fn tunnel(&self, idx: usize, target: Target, cx: &mut Context<Self>) -> Div {
         let active = self.session.as_ref().filter(|s| s.gateway == target);
         let (name, protocol) = match &target {
@@ -341,7 +362,14 @@ impl Dashboard {
                     .update(cx, |view, cx| {
                         if let Some(session) = view.session.as_mut() {
                             let old = session.status;
-                            match session.poll() {
+                            let result = session.poll();
+                            if let Some(warning) = session.warning.take() {
+                                view.error = Some(warning.into());
+                                cx.notify();
+                            }
+                            let refresh = view.show_system
+                                && (!matches!(result, Ok(true)) || old != session.status);
+                            match result {
                                 Ok(true) if session.status == old => {}
                                 Ok(true) => cx.notify(),
                                 Ok(false) => {
@@ -353,6 +381,9 @@ impl Dashboard {
                                     view.session = None;
                                     cx.notify();
                                 }
+                            }
+                            if refresh {
+                                view.refresh_saved();
                             }
                         }
                         view.sync_menu(cx);
@@ -560,35 +591,72 @@ impl Render for Dashboard {
                 .min_h_0()
                 .overflow_y_scroll()
                 .child(
-                    heading("macOS VPN").child(action("done", "Done", BLUE).on_click(cx.listener(
-                        |v, _, _, cx| {
+                    heading("Saved sign-ins").child(action("done", "Done", BLUE).on_click(
+                        cx.listener(|v, _, _, cx| {
                             v.show_system = false;
                             cx.notify();
-                        },
-                    ))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .h(px(38.))
-                        .px_3()
-                        .text_size(px(12.))
-                        .child("Show system profiles in menu bar")
-                        .child(
-                            action(
-                                "system-menu",
-                                if self.system_menu { "On" } else { "Off" },
-                                if self.system_menu { GREEN } else { MUTED },
-                            )
-                            .on_click(cx.listener(|v, _, _, cx| {
-                                v.system_menu = !v.system_menu;
-                                unsafe { menu::set_system_menu(v.system_menu.into()) };
-                                cx.notify();
-                            })),
-                        ),
+                        }),
+                    )),
                 );
+            if self.saved.is_empty() {
+                list = list.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .text_size(px(12.))
+                        .text_color(rgb(MUTED))
+                        .child("Select Remember in Keychain when you sign in."),
+                );
+            }
+            for (i, t) in self.saved.iter().cloned().enumerate() {
+                let (name, kind) = match &t {
+                    Target::Imported(Kind::OpenVpn, name) => (name.clone(), "OpenVPN"),
+                    Target::Imported(_, name) => (name.clone(), "IPsec"),
+                    Target::OpenConnect(g) => (g.display_name().to_owned(), g.label()),
+                };
+                let mut line = row(name, kind.into(), MUTED, i, false);
+                if self.session.as_ref().is_some_and(|s| s.gateway == t) {
+                    line = line.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(MUTED))
+                            .child("In use"),
+                    );
+                } else {
+                    line = line.child(action(("forget", i), "Forget", RED).on_click(cx.listener(
+                        move |v, _, _, cx| {
+                            if !v.session.as_ref().is_some_and(|s| s.gateway == t) {
+                                v.error = t.forget_login().err();
+                                v.refresh_saved();
+                                cx.notify();
+                            }
+                        },
+                    )));
+                }
+                list = list.child(line);
+            }
+            list = list.child(heading("macOS VPN")).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .h(px(38.))
+                    .px_3()
+                    .text_size(px(12.))
+                    .child("Show system profiles in menu bar")
+                    .child(
+                        action(
+                            "system-menu",
+                            if self.system_menu { "On" } else { "Off" },
+                            if self.system_menu { GREEN } else { MUTED },
+                        )
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.system_menu = !v.system_menu;
+                            unsafe { menu::set_system_menu(v.system_menu.into()) };
+                            cx.notify();
+                        })),
+                    ),
+            );
             if profiles.is_empty() && self.read_error.is_none() {
                 list = list.child(div().p_3().text_color(rgb(MUTED)).text_size(px(12.)).child(
                     if self.profiles.is_none() {
@@ -639,7 +707,7 @@ impl Render for Dashboard {
             self.count()
         };
         let status = if self.show_system {
-            "System profiles".to_owned()
+            "Settings".to_owned()
         } else {
             self.session
                 .as_ref()
@@ -701,7 +769,13 @@ impl Render for Dashboard {
                 .text_color(rgb(MUTED))
                 .child(img(logo()).size(px(18.)))
                 .child(div().flex_1().child(status))
-                .child(if n == 1 {
+                .child(if self.show_system {
+                    if self.saved.len() == 1 {
+                        "1 saved sign-in".to_owned()
+                    } else {
+                        format!("{} saved sign-ins", self.saved.len())
+                    }
+                } else if n == 1 {
                     "1 profile".into()
                 } else {
                     format!("{n} profiles")
@@ -713,6 +787,7 @@ impl Render for Dashboard {
                         .on_click(cx.listener(|v, _, _, cx| {
                             v.show_system = !v.show_system;
                             if v.show_system {
+                                v.refresh_saved();
                                 v.refresh(None, cx);
                             }
                             cx.notify();
@@ -757,7 +832,7 @@ impl Render for SettingsHint {
             .text_color(rgb(0xdcdfe6))
             .text_size(px(12.))
             .p_2()
-            .child("System VPN settings")
+            .child("Saved sign-ins and macOS VPN")
     }
 }
 fn remove_button(idx: usize) -> Stateful<Div> {

@@ -20,13 +20,19 @@ unsafe extern "C" {
         user: *mut c_char,
         password: *mut c_char,
         capacity: usize,
+        entry: *mut std::ffi::c_void,
     ) -> i32;
 }
 fn send(stream: &mut UnixStream, bytes: &[u8]) -> io::Result<()> {
     stream.write_all(&(bytes.len() as u32).to_be_bytes())?;
     stream.write_all(bytes)
 }
-fn prompt(stream: &mut UnixStream, name: &str, login: bool) -> io::Result<bool> {
+fn prompt(
+    stream: &mut UnixStream,
+    name: &str,
+    login: bool,
+    entry: &crate::credentials::Entry,
+) -> io::Result<bool> {
     let profile = CString::new(name)?;
     let mut user = Zeroizing::new([0u8; 513]);
     let mut pass = Zeroizing::new([0u8; 513]);
@@ -37,10 +43,12 @@ fn prompt(stream: &mut UnixStream, name: &str, login: bool) -> io::Result<bool> 
             user.as_mut_ptr().cast(),
             pass.as_mut_ptr().cast(),
             pass.len(),
+            entry.0,
         )
     } {
         0 => return Ok(false),
         1 => {}
+        -2 => return Err(io::Error::other(crate::credentials::WARNING)),
         _ => return Err(io::Error::other("Enter credentials of 1–512 bytes.")),
     }
     for value in [&user, &pass].into_iter().skip(usize::from(!login)) {
@@ -63,6 +71,8 @@ pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -
         r => r?,
     };
     send(&mut stream, &bytes)?;
+    let login = crate::credentials::Entry::new(&format!("ovpn:{name}"), &bytes);
+    let key = crate::credentials::Entry::new(&format!("key:{name}"), &bytes);
     drop(bytes);
     let _ = tx.send("Starting OpenVPN…");
     stream.set_read_timeout(Some(Duration::from_millis(200)))?;
@@ -81,7 +91,14 @@ pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -
                 b'P' => SPLIT_DNS,
                 b'R' => "Reconnecting…",
                 b'A' | b'K' => {
-                    if stopping || !prompt(&mut stream, &name, event[0] == b'A')? {
+                    if stopping
+                        || !prompt(
+                            &mut stream,
+                            &name,
+                            event[0] == b'A',
+                            if event[0] == b'A' { &login } else { &key },
+                        )?
+                    {
                         return Ok(());
                     }
                     "Authenticating…"
@@ -90,6 +107,15 @@ pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -
                     return Err(io::Error::other(
                         "Could not apply VPN DNS. OpenVPN stopped.",
                     ));
+                }
+                b'X' | b'Y' => {
+                    let rejected = if event[0] == b'X' { &login } else { &key };
+                    rejected.reject()?;
+                    return Err(io::Error::other(if event[0] == b'X' {
+                        "OpenVPN rejected the login. Connect again to enter it."
+                    } else {
+                        "Private key passphrase rejected. Connect again to retry."
+                    }));
                 }
                 b'F' => {
                     return Err(io::Error::other(
@@ -114,6 +140,10 @@ pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -
             }
             _ => return Err(io::Error::other("Lost contact with the OpenVPN helper.")),
         };
+        if !stopping && matches!(event[0], b'C' | b'S' | b'P') {
+            login.commit(&tx);
+            key.commit(&tx);
+        }
         let _ = tx.send(status);
     }
 }

@@ -13,7 +13,12 @@ use std::{
 use zeroize::Zeroizing;
 
 unsafe extern "C" {
-    fn ipsec_prompt(title: *const c_char, password: *mut c_char, capacity: usize) -> i32;
+    fn ipsec_prompt(
+        title: *const c_char,
+        password: *mut c_char,
+        capacity: usize,
+        entry: *mut std::ffi::c_void,
+    ) -> i32;
 }
 pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -> io::Result<()> {
     installation()
@@ -29,10 +34,19 @@ pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -
         return Ok(());
     }
     let _ = tx.send("Waiting for IPsec password…");
+    let entry = crate::credentials::Entry::new(&format!("ike:{name}"), &bytes);
     let mut pass = Zeroizing::new([0u8; 513]);
-    match unsafe { ipsec_prompt(title.as_ptr(), pass.as_mut_ptr().cast(), pass.len()) } {
+    match unsafe {
+        ipsec_prompt(
+            title.as_ptr(),
+            pass.as_mut_ptr().cast(),
+            pass.len(),
+            entry.0,
+        )
+    } {
         0 => return Ok(()),
         1 => {}
+        -2 => return Err(io::Error::other(crate::credentials::WARNING)),
         _ => return Err(io::Error::other("Enter an EAP password of 1–512 bytes.")),
     }
     if cancelled() {
@@ -71,6 +85,9 @@ pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -
                     let _ = tx.send("Negotiating IKEv2 and EAP…");
                 }
                 b'C' => {
+                    if stopped.is_none() {
+                        entry.commit(&tx);
+                    }
                     let _ = tx.send("Connected");
                 }
                 b'D' => return Ok(()),
@@ -80,6 +97,7 @@ pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -
                     ));
                 }
                 b'A' => {
+                    entry.reject()?;
                     return Err(io::Error::other(
                         "IPsec authentication failed. Check the key, username, password and IDs.",
                     ));

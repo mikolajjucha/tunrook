@@ -124,11 +124,17 @@ fn supervise_with<T>(
             || line.starts_with(">FATAL:")
             || line.starts_with("ERROR:")
         {
-            ui.write_all(if line.starts_with(">PASSWORD:") {
-                b"F"
-            } else {
-                b"E"
-            })?;
+            ui.write_all(
+                if line.starts_with(">PASSWORD:Verification Failed: 'Auth'") {
+                    b"X"
+                } else if line.starts_with(">PASSWORD:Verification Failed: 'Private Key'") {
+                    b"Y"
+                } else if line.starts_with(">PASSWORD:") {
+                    b"F"
+                } else {
+                    b"E"
+                },
+            )?;
             return Err(io::ErrorKind::InvalidData.into());
         } else if let Some(state) = line
             .strip_prefix(">STATE:")
@@ -315,6 +321,26 @@ mod tests {
         assert_eq!(&code, b"N");
         assert!(worker.join().unwrap().is_err());
     }
+    #[test]
+    fn authentication_failures_identify_only_the_rejected_secret() {
+        for (line, expected) in [
+            (">PASSWORD:Verification Failed: 'Auth'", b'X'),
+            (">PASSWORD:Verification Failed: 'Private Key'", b'Y'),
+            (">PASSWORD:Need 'Other' password", b'F'),
+            (">FATAL:Connection timeout", b'E'),
+        ] {
+            let (mut ui, mut helper) = pair();
+            let (mut server, mgmt) = pair();
+            let (_sender, socket) = UnixDatagram::pair().unwrap();
+            let worker = thread::spawn(move || supervise(&mut helper, mgmt, socket, false));
+            writeln!(server, "{line}").unwrap();
+            let mut code = [0];
+            ui.read_exact(&mut code).unwrap();
+            assert_eq!(code, [expected]);
+            assert!(worker.join().unwrap().is_err());
+        }
+    }
+
     #[test]
     fn management_conversation() {
         let (mut ui, mut helper) = pair();

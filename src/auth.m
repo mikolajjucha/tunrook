@@ -1,8 +1,9 @@
+#import "credential.h"
 #import "login.h"
 #import <AppKit/AppKit.h>
 #include <openconnect.h>
-#include <unistd.h>
 #include <poll.h>
+#include <unistd.h>
 
 #import "sso.h"
 
@@ -33,6 +34,28 @@ static BOOL cancelled(int fd) {
     return poll(&p, 1, 0) > 0;
 }
 
+// Only offer storage for an unambiguous two-field form at the configured gateway.
+// Keep custom instructions, group selection, redirects, tokens and SSO on the general path.
+static BOOL basic_login(Login *login, struct oc_auth_form *form) {
+    struct oc_form_opt *u = form->opts, *p = u ? u->next : NULL;
+    if (!login->credential || !login->origin || !p || p->next || u->type != OC_FORM_OPT_TEXT ||
+        p->type != OC_FORM_OPT_PASSWORD || u->flags || p->flags || u->_value || p->_value ||
+        form->banner || form->message || form->error || form->authgroup_opt ||
+        ![text(u->name) isEqual:@"username"] || ![text(p->name) isEqual:@"password"] ||
+        ![@[ @"password", @"password:" ] containsObject:text(p->label).lowercaseString] ||
+        ![@[ @"username", @"username:" ] containsObject:text(u->label).lowercaseString])
+        return NO;
+    NSURL *url = [NSURL URLWithString:@(login->origin)];
+    NSURL *dest =
+        form->action ? [NSURL URLWithString:text(form->action) relativeToURL:url].absoluteURL : url;
+    return [url.host.lowercaseString
+               isEqual:text(openconnect_get_dnsname(login->vpn)).lowercaseString] &&
+           (url.port.intValue ?: 443) == openconnect_get_port(login->vpn) &&
+           [dest.scheme isEqual:@"https"] && [dest.host isEqual:url.host] &&
+           (dest.port.intValue ?: 443) == (url.port.intValue ?: 443) && !dest.user &&
+           !dest.password;
+}
+
 static int challenge(void *data, struct oc_auth_form *form) {
     Login *login = data;
     if (cancelled(login->cancel))
@@ -61,6 +84,25 @@ static int challenge(void *data, struct oc_auth_form *form) {
         login->status(login->context, 0);
     if (!count && !form->message && !form->banner && !form->error)
         return OC_FORM_RESULT_OK;
+    TRCredential *entry = (__bridge TRCredential *)login->credential;
+    if (form->error && entry.attempted && ![entry reject]) {
+        login->error = 8;
+        return OC_FORM_RESULT_ERR;
+    }
+    if (basic_login(login, form)) {
+        char user[513] = {0}, pass[513] = {0};
+        int rc = signin_prompt("OpenConnect · Sign in", login->origin, "Password", user, pass,
+                               sizeof(pass), login->credential, 0);
+        if (rc == 1 && (openconnect_set_option_value(form->opts, user) ||
+                        openconnect_set_option_value(form->opts->next, pass)))
+            rc = -1;
+        memset_s(user, sizeof(user), 0, sizeof(user));
+        memset_s(pass, sizeof(pass), 0, sizeof(pass));
+        if (rc == 1)
+            return OC_FORM_RESULT_OK;
+        login->error = rc == 0 ? 1 : rc == -2 ? 8 : 5;
+        return rc == 0 ? OC_FORM_RESULT_CANCELLED : OC_FORM_RESULT_ERR;
+    }
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block int answer = OC_FORM_RESULT_CANCELLED;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -168,7 +210,7 @@ static int challenge(void *data, struct oc_auth_form *form) {
 }
 
 int authenticate(const char *protocol, const char *url, int cancel, StatusCallback status,
-                 void *context, Login **out) {
+                 void *context, void *credential, Login **out) {
     @autoreleasepool {
         if (!&openconnect_init_ssl || openconnect_init_ssl())
             return 4;
@@ -178,6 +220,8 @@ int authenticate(const char *protocol, const char *url, int cancel, StatusCallba
         login->cancel = cancel;
         login->status = status;
         login->context = context;
+        login->credential = credential;
+        login->origin = url;
         login->vpn =
             openconnect_vpninfo_new("Tunrook", reject_certificate, NULL, challenge, quiet, login);
         if (!login->vpn) {
@@ -192,6 +236,8 @@ int authenticate(const char *protocol, const char *url, int cancel, StatusCallba
                      openconnect_obtain_cookie(login->vpn);
         openconnect_set_cancel_fd(login->vpn, -1);
         login->context = NULL;
+        login->credential = NULL;
+        login->origin = NULL;
         login->status = NULL;
         if (failed || login->error) {
             openconnect_vpninfo_free(login->vpn);

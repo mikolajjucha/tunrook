@@ -67,8 +67,9 @@ The build produces a locally signed app. macOS asks for administrator approval w
 ## Where your data goes
 
 - **IPsec, WireGuard and OpenVPN** profiles live in your macOS login Keychain. Removing a profile leaves the original files untouched.
-- **IPsec** stores the pre-shared key with the profile. Tunrook asks for the EAP password each time you connect.
-- **OpenConnect** saves the gateway address, optional name and protocol locally. Keep secrets out of gateway URLs. Tunrook does not save login passwords.
+- **IPsec** stores the pre-shared key with the profile. You can remember the EAP password separately.
+- **OpenConnect** saves the gateway address, optional name and protocol locally. Keep secrets out of gateway URLs.
+- **[Remember in Keychain](docs/profiles.md#saved-sign-ins)** is off by default. Save reusable credentials after a successful connection. Choose **⚙ → Saved sign-ins → Forget** to clear them.
 - **Tunnel helpers** run with administrator privileges. Use trusted local builds and Homebrew installations. Tunrook does not install a system-wide daemon.
 
 See the [profile guide](docs/profiles.md) for certificate paths, temporary files, DNS behavior and protocol limitations.

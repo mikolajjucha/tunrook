@@ -11,6 +11,7 @@ fn main() {
         "src/auth.m",
         "src/sso.h",
         "src/login.h",
+        "src/credential.h",
         "src/sso.m",
         "src/tunnel.c",
     ] {

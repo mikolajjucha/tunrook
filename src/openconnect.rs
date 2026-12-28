@@ -35,6 +35,9 @@ pub struct Gateway {
 }
 
 impl Gateway {
+    pub fn login_id(&self) -> String {
+        format!("oc:{}:{}", self.protocol, self.address)
+    }
     pub fn display_name(&self) -> &str {
         if self.name.is_empty() {
             &self.address
@@ -136,6 +139,7 @@ unsafe extern "C" {
         cancel: i32,
         status: extern "C" fn(*const c_void, i32),
         context: *const c_void,
+        credential: *mut c_void,
         out: *mut *mut c_void,
     ) -> i32;
     fn send_login(login: *mut c_void, fd: i32, protocol: *const c_char) -> i32;
@@ -166,6 +170,8 @@ pub fn connect(
     tx: mpsc::Sender<&'static str>,
 ) -> io::Result<()> {
     let checked = Gateway::new(&gateway.protocol, &gateway.address).map_err(io::Error::other)?;
+    let id = checked.login_id();
+    let entry = crate::credentials::Entry::new(&id, id.as_bytes());
     let protocol = CString::new(checked.protocol)?;
     let url = CString::new(format!("https://{}", checked.address))?;
     let mut raw = std::ptr::null_mut();
@@ -179,12 +185,14 @@ pub fn connect(
             cancel.as_raw_fd(),
             auth_status,
             std::ptr::from_ref(&tx).cast(),
+            entry.0,
             &mut raw,
         )
     };
     match result {
         0 if !raw.is_null() => {}
         1 => return Ok(()),
+        8 => return Err(io::Error::other(crate::credentials::WARNING)),
         2 => {
             return Err(io::Error::other(
                 "The gateway certificate could not be verified.",
@@ -238,6 +246,7 @@ pub fn connect(
         let mut event = [0];
         match stream.read(&mut event) {
             Ok(1) if event[0] == b'C' => {
+                entry.commit(&tx);
                 let _ = tx.send("Connected");
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {

@@ -2,6 +2,18 @@
 
 [Back to Tunrook](../README.md) · [IPsec](#ipsec) · [OpenVPN](#openvpn) · [WireGuard](#wireguard) · [OpenConnect](#openconnect) · [System VPN](#system-vpn)
 
+## Saved sign-ins
+
+<img src="images/signin.png" width="370" alt="OpenVPN sign-in with Remember in Keychain unchecked">
+
+Check **Remember in Keychain** for a reusable password. Tunrook saves it in the local macOS Keychain only after the tunnel connects. The next connection uses the saved credentials, including from the menu bar. macOS may still ask for administrator approval or Keychain access.
+
+- **OpenVPN** offers separate choices for your username and password and for an encrypted private key or PKCS#12 passphrase.
+- **IPsec** can remember your EAP password. The username and pre-shared key are already part of the profile.
+- **OpenConnect** offers this option on simple username and password forms at the configured gateway. Custom forms, SSO and separate MFA prompts stay interactive.
+
+Leave the box unchecked if you append a one-time code to your password. Disconnect and choose **⚙ → Saved sign-ins → Forget** to clear all remembered sign-in details for a profile without removing its configuration. Removing the profile also clears those details.
+
 ## IPsec
 
 Install strongSwan with `brew install strongswan`. Choose **+ New VPN → FortiGate → IPsec VPN · IKEv2**. Tunrook starts strongSwan for the session. Leave any other strongSwan daemon stopped.
@@ -48,7 +60,7 @@ tls-auth ta.key 1
 - Keep files in the profile directory or its subdirectories. Quote names containing spaces. Absolute paths must stay inside the profile directory. Symlinks and `..` are rejected.
 - Use PEM certificates and keys, or `pkcs12 client.p12` in place of the certificate/key pair. External `tls-crypt` and `tls-crypt-v2` keys are supported too.
 - Tunrook embeds the files during import, before requesting administrator access. The combined profile must fit in 256 KB. Originals are untouched. Remove and reimport to pick up renewed certificates.
-- **Connect** requests macOS authorization. A helper checks the self-contained profile again and passes it to Homebrew OpenVPN via stdin. OpenVPN verifies certificate contents and the server role. For `auth-user-pass` without a filename or an encrypted private key, enter credentials in the Tunrook window. Login credentials are not saved.
+- **Connect** requests macOS authorization. A helper checks the self-contained profile again and passes it to Homebrew OpenVPN via stdin. OpenVPN verifies certificate contents and the server role. For `auth-user-pass` without a filename or an encrypted private key, enter credentials in the Tunrook window. You can [remember them in Keychain](#saved-sign-ins).
 - Credential files, TAP, custom scripts, plugins and unrecognized directives are rejected. Separate MFA challenges and OpenVPN browser login are unsupported.
 
 ### DNS
@@ -110,7 +122,7 @@ After sign-in, macOS asks for authorization to start the tunnel helper. **Stop**
 
 The helper receives a short-lived session cookie via a private Unix socket after the app checks the peer UID. It passes the cookie to OpenConnect on standard input. This development build runs a locally built helper, Homebrew OpenConnect and its network script with administrator privileges. Only use a trusted installation. There is no system-wide daemon.
 
-Profiles store only the address and protocol in `~/Library/Application Support/Tunrook/profiles.json`. Do not include secrets in paths. The app does not change sudoers or store passwords.
+Profiles store the address, optional display name and protocol in `~/Library/Application Support/Tunrook/profiles.json`. Do not include secrets in paths. The app does not change sudoers. Optional saved passwords go in Keychain.
 
 ## System VPN
 

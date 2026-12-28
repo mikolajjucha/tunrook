@@ -93,11 +93,14 @@ static void check_page(NSWindow *parent) {
         return;
     NSMutableArray *fields = [NSMutableArray array];
     NSMutableArray *views = [NSMutableArray arrayWithObject:parent.contentView];
-    NSButton *submit = nil;
+    NSButton *submit = nil, *remember = nil;
     while (views.count) {
         NSView *view = views.firstObject;
         [views removeObjectAtIndex:0];
         [views addObjectsFromArray:view.subviews];
+        if ([view isKindOfClass:NSButton.class] &&
+            [[(NSButton *)view title] isEqual:@"Remember in Keychain"])
+            remember = (id)view;
         if ([view isKindOfClass:NSTextField.class] && [(NSTextField *)view isEditable])
             [fields addObject:view];
         if ([view isKindOfClass:NSButton.class] &&
@@ -109,6 +112,10 @@ static void check_page(NSWindow *parent) {
     }
     if (!submit || !fields.count)
         return;
+    assert((remember != nil) == (stage == 0 || stage >= 3));
+    assert(remember.state == NSControlStateValueOff);
+    if (stage == 3 || stage == 6)
+        remember.state = NSControlStateValueOn;
     if (stage < 6 && stage % 3 == 0) {
         assert(fields.count == 2);
         assert(![fields[0] isKindOfClass:NSSecureTextField.class]);
@@ -123,6 +130,10 @@ static void check_page(NSWindow *parent) {
     [submit performClick:nil];
 }
 
+extern void *credential_create(const char *, const void *, size_t);
+extern int credential_exists(const char *);
+extern int credential_forget(const char *);
+extern void credential_release(void *);
 int main(void) {
     @autoreleasepool {
         NSApplication *app = NSApplication.sharedApplication;
@@ -151,7 +162,14 @@ int main(void) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
           int pipefd[2];
           assert(pipe(pipefd) == 0);
-          Login login = {.cancel = pipefd[0]};
+          NSString *accountID = NSUUID.UUID.UUIDString;
+          const char *key = accountID.UTF8String;
+          void *entry = credential_create(key, "profile", 7);
+          TRCredential *item = (__bridge TRCredential *)entry;
+          [item stageUser:"test" password:"discard"];
+          assert([item reject] && [item commit] && !credential_exists(key));
+          Login login = {
+              .cancel = pipefd[0], .credential = entry, .origin = "https://demo.invalid"};
           assert(!openconnect_init_ssl());
           login.vpn =
               openconnect_vpninfo_new("Test", reject_certificate, NULL, challenge, quiet, &login);
@@ -168,7 +186,15 @@ int main(void) {
           struct oc_form_opt user = {
               .type = OC_FORM_OPT_TEXT, .name = "username", .label = "Username", .next = &pass};
           struct oc_auth_form form = {.opts = &user};
+          form.action = "https://other.invalid";
+          assert(!basic_login(&login, &form));
+          form.action = NULL;
+          pass.label = "Passcode";
+          assert(!basic_login(&login, &form));
+          pass.label = "Password";
+          assert(basic_login(&login, &form));
           assert(challenge(&login, &form) == OC_FORM_RESULT_OK);
+          assert([item commit] && !credential_exists(key));
           assert(!strcmp(user._value, "example-user") && !strcmp(pass._value, "dummy-value"));
           struct oc_form_opt code = {
               .type = OC_FORM_OPT_TEXT, .name = "otp", .label = "Verification code"};
@@ -183,19 +209,38 @@ int main(void) {
             [window orderOut:nil];
           });
           char account[513] = {0}, secret[513] = {0};
-          assert(ovpn_prompt("Synthetic", 1, account, secret, sizeof(secret)) == 1);
+          assert(ovpn_prompt("Synthetic", 1, account, secret, sizeof(secret), entry) == 1);
           assert(!strcmp(account, "example-user") && !strcmp(secret, "dummy-value"));
-          assert(ovpn_prompt("Synthetic", 0, account, secret, sizeof(secret)) == 1);
+          assert(!credential_exists(key));
+          assert([item commit] && credential_exists(key));
+          account[0] = secret[0] = 0;
+          void *other = credential_create(key, "changed", 7);
+          assert(![(__bridge TRCredential *)other restoreUser:account
+                                                     password:secret
+                                                     capacity:513]);
+          credential_release(other);
+          assert(ovpn_prompt("Synthetic", 1, account, secret, 513, entry) == 1);
+          assert(!strcmp(account, "example-user") && !strcmp(secret, "dummy-value"));
+          assert([item reject] && !credential_exists(key));
+          assert([item commit]);
+          assert(ovpn_prompt("Synthetic", 0, account, secret, sizeof(secret), entry) == 1);
           assert(!strcmp(secret, "123456"));
-          assert(ovpn_prompt("Synthetic", 0, account, secret, sizeof(secret)) == 0);
+          assert(ovpn_prompt("Synthetic", 0, account, secret, sizeof(secret), entry) == 0);
           dispatch_sync(dispatch_get_main_queue(), ^{
             assert(window.visible && !window.attachedSheet);
           });
           puts("OpenVPN login, masked passphrase and cancellation passed.");
           secret[0] = 0;
-          assert(ipsec_prompt("Example", secret, sizeof(secret)) == 1);
+          assert(ipsec_prompt("Example", secret, sizeof(secret), entry) == 1);
           assert(!strcmp(secret, "123456"));
-          assert(ipsec_prompt("Example", secret, sizeof(secret)) == 0);
+          assert([item commit] && credential_exists(key));
+          secret[0] = 0;
+          assert(ipsec_prompt("Example", secret, sizeof(secret), entry) == 1 &&
+                 !strcmp(secret, "123456"));
+          assert(credential_forget(key) && !credential_exists(key));
+          assert(ipsec_prompt("Example", secret, sizeof(secret), entry) == 0);
+          credential_release(entry);
+          puts("Keychain opt-in, profile binding, restore, rejection and deletion passed.");
           puts("IPsec profile, masked PSK and EAP password, paste and cancellation passed.");
           exit(0);
         });

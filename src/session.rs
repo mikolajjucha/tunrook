@@ -35,6 +35,7 @@ pub struct Session {
     timed_out: bool,
     pub gateway: Target,
     pub status: &'static str,
+    pub warning: Option<&'static str>,
     cancel: UnixStream,
     progress: mpsc::Receiver<&'static str>,
     worker: Option<thread::JoinHandle<io::Result<()>>>,
@@ -64,6 +65,7 @@ impl Session {
             gateway,
             browser_started: None,
             timed_out: false,
+            warning: None,
             status: "Contacting the VPN gateway…",
             cancel,
             progress,
@@ -77,6 +79,10 @@ impl Session {
     pub fn poll(&mut self) -> io::Result<bool> {
         if self.status != "Stopping…" {
             for message in self.progress.try_iter() {
+                if message == crate::credentials::WARNING {
+                    self.warning = Some(message);
+                    continue;
+                }
                 self.browser_started = matches!(message, EXTERNAL | EMBEDDED).then(Instant::now);
                 self.status = message;
             }
@@ -231,6 +237,7 @@ mod tests {
         let context = std::ptr::from_ref(&tx).cast();
         let mut session = Session {
             gateway: Target::OpenConnect(openconnect::parse_form("0\nvpn.test").unwrap().unwrap()),
+            warning: None,
             status: "Starting",
             cancel,
             progress,
