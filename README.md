@@ -32,25 +32,16 @@ Other work VPNs include AnyConnect, GlobalProtect, Pulse Secure, Juniper, F5 and
 
 ## Quick start
 
-On macOS, install [Xcode](https://developer.apple.com/xcode/), [stable Rust](https://www.rust-lang.org/tools/install) and [Homebrew](https://brew.sh/). OpenConnect 9.12 or later is required to build Tunrook, even if you only plan to use another protocol.
+For a local build, install Xcode, stable Rust and Homebrew on the build Mac. The app includes the VPN engines, so the destination Mac does not need Homebrew. Use a matching architecture and macOS version.
 
 ```sh
-git clone https://github.com/mikolajjucha/tunrook.git
-cd tunrook
-brew install openconnect
+brew install openconnect openvpn wireguard-tools wireguard-go bash strongswan
 ./bundle.sh
-open target/Tunrook.app
+open target/0.2.0/Tunrook.app
+./packaging/dmg.sh 0.2.0
 ```
 
-Install the tools for any additional protocols you use.
-
-```sh
-brew install wireguard-tools wireguard-go  # WireGuard
-brew install strongswan                    # IPsec / IKEv2
-brew install openvpn                       # OpenVPN 2.7+ for split DNS
-```
-
-The build produces a locally signed app. macOS asks for administrator approval when a managed tunnel starts.
+This is a local test build with an ad-hoc signature. It has no Developer ID signature or Apple notarization. macOS may block downloaded copies. Only run builds you trust. See the [development guide](docs/development.md) before redistribution.
 
 ## From the menu bar
 

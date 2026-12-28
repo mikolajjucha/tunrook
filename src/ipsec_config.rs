@@ -1,24 +1,46 @@
 // The privileged helper accepts a fixed profile schema, never swanctl directives.
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::PathBuf;
 use zeroize::Zeroize;
 
 pub const MAX_PROFILE: usize = 8192;
 
-pub fn installation() -> Option<&'static Path> {
-    ["/opt/homebrew/opt/strongswan", "/usr/local/opt/strongswan"]
-        .map(Path::new)
-        .into_iter()
-        .find(|p| {
-            [
-                "libexec/ipsec/charon",
-                "bin/swanctl",
-                "lib/ipsec/plugins/libstrongswan-eap-mschapv2.so",
-                "lib/ipsec/plugins/libstrongswan-vici.so",
-            ]
-            .iter()
-            .all(|f| p.join(f).is_file())
-        })
+pub struct Installation {
+    pub ctl: PathBuf,
+    pub daemon: PathBuf,
+    pub plugins: PathBuf,
+}
+pub fn installation() -> Option<Installation> {
+    let ctl = crate::runtime::tool(
+        "swanctl",
+        &[
+            "/opt/homebrew/opt/strongswan/bin/swanctl",
+            "/usr/local/opt/strongswan/bin/swanctl",
+        ],
+    )?;
+    let dir = ctl.parent()?;
+    let (daemon, plugins) = if dir.ends_with("Contents/MacOS") {
+        (dir.join("charon"), dir.parent()?.join("Frameworks"))
+    } else {
+        (
+            dir.parent()?.join("libexec/ipsec/charon"),
+            dir.parent()?.join("lib/ipsec/plugins"),
+        )
+    };
+    let result = Installation {
+        ctl,
+        daemon,
+        plugins,
+    };
+    (result.ctl.is_file()
+        && result.daemon.is_file()
+        && ["eap-mschapv2", "vici"].iter().all(|name| {
+            result
+                .plugins
+                .join(format!("libstrongswan-{name}.so"))
+                .is_file()
+        }))
+    .then_some(result)
 }
 
 #[derive(Serialize, Deserialize)]

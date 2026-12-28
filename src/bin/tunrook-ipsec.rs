@@ -1,3 +1,5 @@
+#[path = "../runtime.rs"]
+mod runtime;
 // One foreground charon per authorized session. No system service or shared VICI socket.
 #[path = "../ipsec_config.rs"]
 mod ipsec_config;
@@ -120,6 +122,8 @@ fn command(path: &Path, dir: &Path) -> Command {
     c.env_clear()
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .env("LC_ALL", "C")
+        .env("OPENSSL_CONF", "/dev/null")
+        .env("OPENSSL_MODULES", crate::runtime::modules(path))
         .env("STRONGSWAN_CONF", dir.join("strongswan.conf"))
         .env("SWANCTL_DIR", dir)
         .current_dir(dir)
@@ -318,10 +322,11 @@ fn run(s: &mut UnixStream) -> Result<()> {
         .tempdir_in("/private/var/run")
         .map_err(|_| b'F')?;
     let dir = tmp.path();
+    std::os::unix::fs::symlink(&base.plugins, dir.join("plugins")).map_err(|_| b'F')?;
     let uri = format!("unix://{}/vici", dir.display());
     let ctl = Control {
         dir,
-        bin: &base.join("bin/swanctl"),
+        bin: &base.ctl,
         uri: &uri,
     };
     OpenOptions::new()
@@ -331,11 +336,7 @@ fn run(s: &mut UnixStream) -> Result<()> {
         .open(dir.join("strongswan.conf"))
         .and_then(|mut f| f.write_all(settings(&uri).as_bytes()))
         .map_err(|_| b'F')?;
-    let mut daemon = Daemon(
-        command(&base.join("libexec/ipsec/charon"), dir)
-            .spawn()
-            .map_err(|_| b'F')?,
-    );
+    let mut daemon = Daemon(command(&base.daemon, dir).spawn().map_err(|_| b'F')?);
     let result = manage(s, &mut daemon, &ctl, conf);
     if !daemon.shutdown() {
         return Err(b'E');
@@ -486,7 +487,7 @@ esac
         a.set_nonblocking(true).unwrap();
         let ctl = Control {
             dir: dir.path(),
-            bin: &base.join("bin/swanctl"),
+            bin: &base.ctl,
             uri: &uri,
         };
         ctl.load(&mut a, config(&example(), b"fixture-pw").unwrap())

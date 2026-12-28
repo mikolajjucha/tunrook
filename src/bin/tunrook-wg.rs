@@ -1,3 +1,5 @@
+#[path = "../runtime.rs"]
+mod runtime;
 // One authorized session. The GUI sends a bounded configuration, never a path or command.
 #[path = "../wg_config.rs"]
 mod wg_config;
@@ -75,7 +77,7 @@ fn run(stream: &mut UnixStream, bin: &Path, run_dir: &Path) -> io::Result<()> {
     }
     let quick = |verb: &str| {
         let mut cmd = command(bin, "bash");
-        cmd.arg(bin.join("wg-quick")).arg(verb).arg(&path);
+        cmd.arg(wg_config::quick_script(bin)).arg(verb).arg(&path);
         cmd
     };
     stream.set_read_timeout(Some(Duration::from_millis(250)))?;
@@ -180,18 +182,10 @@ fn main() {
     let Ok(mut stream) = UnixStream::connect(path) else {
         return;
     };
-    let Some(bin) = ["/opt/homebrew/bin", "/usr/local/bin"]
-        .map(Path::new)
-        .into_iter()
-        .find(|dir| {
-            ["wg", "wg-quick", "wireguard-go", "bash"]
-                .iter()
-                .all(|tool| dir.join(tool).is_file())
-        })
-    else {
+    let Some(bin) = wg_config::installation() else {
         return;
     };
-    if run(&mut stream, bin, Path::new("/private/var/run")).is_err() {
+    if run(&mut stream, &bin, Path::new("/private/var/run")).is_err() {
         std::process::exit(1);
     }
 }

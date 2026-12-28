@@ -1,3 +1,5 @@
+#[path = "../runtime.rs"]
+mod runtime;
 // The management interface stays in a private helper directory. The GUI can
 // supply a profile and respond to credential prompts, never issue commands.
 #[path = "../ovpn_dns.rs"]
@@ -167,7 +169,7 @@ fn supervise_with<T>(
     }
     Ok(())
 }
-fn run(ui: &mut UnixStream, exe: &str) -> io::Result<()> {
+fn run(ui: &mut UnixStream, exe: std::path::PathBuf) -> io::Result<()> {
     ui.set_read_timeout(Some(Duration::from_secs(10)))?;
     let raw = receive(ui, ovpn_config::LIMIT)?;
     let config =
@@ -191,10 +193,12 @@ fn run(ui: &mut UnixStream, exe: &str) -> io::Result<()> {
     let listener = UnixListener::bind(&socket)?;
     listener.set_nonblocking(true)?;
     let mut client = Client(
-        Command::new(exe)
+        Command::new(&exe)
             .env_clear()
             .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
             .current_dir("/")
+            .env("OPENSSL_CONF", "/dev/null")
+            .env("OPENSSL_MODULES", crate::runtime::modules(&exe))
             .args(["--config", "stdin", "--management"])
             .arg(socket)
             .args([

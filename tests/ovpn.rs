@@ -1,3 +1,5 @@
+#[path = "../src/runtime.rs"]
+mod runtime;
 // Exercise the actual OpenVPN up hook with a null device, no routes, no
 // macOS DNS writes, a loopback destination and a disposable certificate.
 #[path = "../src/ovpn_config.rs"]

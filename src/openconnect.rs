@@ -3,7 +3,7 @@ use std::{
     fs,
     io::{self, Read},
     os::unix::{fs::DirBuilderExt, net::UnixStream},
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::Duration,
 };
 
@@ -17,13 +17,14 @@ const PROTOCOLS: [(&str, &str); 7] = [
     ("array", "Array"),
 ];
 
-pub fn binary() -> Option<&'static str> {
-    [
-        "/opt/homebrew/bin/openconnect",
-        "/usr/local/bin/openconnect",
-    ]
-    .into_iter()
-    .find(|p| Path::new(p).is_file())
+pub fn binary() -> Option<std::path::PathBuf> {
+    crate::runtime::tool(
+        "openconnect",
+        &[
+            "/opt/homebrew/bin/openconnect",
+            "/usr/local/bin/openconnect",
+        ],
+    )
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

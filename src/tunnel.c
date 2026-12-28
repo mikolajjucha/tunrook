@@ -9,6 +9,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
+#include <mach-o/dyld.h>
+#include <limits.h>
 
 static int line(int fd, char *buf, size_t cap) {
     for (size_t i = 0; i < cap; i++) {
@@ -76,11 +78,24 @@ int main(int argc, char **argv) {
         const char *client = access("/opt/homebrew/bin/openconnect", X_OK) == 0
                                  ? "/opt/homebrew/bin/openconnect"
                                  : "/usr/local/bin/openconnect";
+        char path[PATH_MAX], script[PATH_MAX+4];
+        uint32_t cap=sizeof(path);
+        if (_NSGetExecutablePath(path,&cap) || !strrchr(path,'/')) _exit(1);
+        *strrchr(path,'/')=0;
+        int packaged = strstr(path, "/Contents/MacOS") != NULL;
+        if (packaged) {
+            // OpenConnect passes the script to a shell. Never interpolate shell syntax.
+            if (strchr(path,39) || strlen(path)+32 >= PATH_MAX) _exit(1);
+            snprintf(script,sizeof(script),"'%s/../Resources/vpnc-script'",path);
+            strlcat(path,"/openconnect",sizeof(path));
+            client=path;
+        }
         char *const env[] = {"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C", NULL};
         char *const args[] = {(char *)client, "--non-inter", "--cookie-on-stdin",
                               "--protocol",   proto,         "--servercert",
                               cert,           "--resolve",   resolve,
-                              "--",           url,           NULL};
+                              packaged ? "--script" : "--", packaged ? script : url,
+                              packaged ? "--cafile" : NULL, "/etc/ssl/cert.pem","--",url,NULL};
         execve(client, args, env);
         _exit(1);
 #endif

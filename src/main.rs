@@ -2,6 +2,7 @@ mod credentials;
 mod editor;
 mod ipsec;
 mod ipsec_config;
+mod runtime;
 mod setup;
 use setup::Setup;
 mod menu;
@@ -574,7 +575,11 @@ impl Render for Dashboard {
             );
         }
         if openconnect::binary().is_none() {
-            list = list.child(div().p_2().child("Install OpenConnect with Homebrew."));
+            list = list.child(
+                div()
+                    .p_2()
+                    .child("OpenConnect is missing. Reinstall Tunrook."),
+            );
         }
         for (i, g) in self.gateways.iter().enumerate() {
             list = list.child(self.tunnel(

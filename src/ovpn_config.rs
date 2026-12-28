@@ -4,15 +4,16 @@ use std::collections::HashSet;
 use zeroize::Zeroizing;
 pub const LIMIT: usize = 256 * 1024;
 
-pub fn binary() -> Option<&'static str> {
-    [
-        "/opt/homebrew/sbin/openvpn",
-        "/usr/local/sbin/openvpn",
-        "/opt/homebrew/bin/openvpn",
-        "/usr/local/bin/openvpn",
-    ]
-    .into_iter()
-    .find(|p| std::path::Path::new(p).is_file())
+pub fn binary() -> Option<std::path::PathBuf> {
+    crate::runtime::tool(
+        "openvpn",
+        &[
+            "/opt/homebrew/sbin/openvpn",
+            "/usr/local/sbin/openvpn",
+            "/opt/homebrew/bin/openvpn",
+            "/usr/local/bin/openvpn",
+        ],
+    )
 }
 fn proto(v: &str) -> bool {
     matches!(

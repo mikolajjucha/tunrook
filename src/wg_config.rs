@@ -4,6 +4,25 @@ use std::{collections::HashSet, fmt::Write, net::IpAddr};
 use zeroize::Zeroizing;
 pub const LIMIT: usize = 256 * 1024;
 
+pub fn quick_script(dir: &std::path::Path) -> std::path::PathBuf {
+    if dir.ends_with("Contents/MacOS") {
+        dir.join("../Resources/wg-quick")
+    } else {
+        dir.join("wg-quick")
+    }
+}
+pub fn installation() -> Option<std::path::PathBuf> {
+    let bin = crate::runtime::tool("wg", &["/opt/homebrew/bin/wg", "/usr/local/bin/wg"])?;
+    let dir = bin.parent()?;
+    if !quick_script(dir).is_file() || dir.as_os_str().as_encoded_bytes().contains(&b':') {
+        return None;
+    }
+    ["wireguard-go", "bash"]
+        .iter()
+        .all(|tool| dir.join(tool).is_file())
+        .then(|| dir.to_owned())
+}
+
 pub(super) fn network(value: &str) -> bool {
     let (address, prefix) = value
         .split_once('/')

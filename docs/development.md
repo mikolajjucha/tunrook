@@ -11,11 +11,11 @@ cargo build --locked --bins
 cargo run --locked
 ```
 
-For a local, ad-hoc signed development bundle:
+For a local, ad-hoc signed bundle, install all engines listed in the README first. Then run:
 
 ```sh
 ./bundle.sh
-open target/Tunrook.app
+open target/0.2.0/Tunrook.app
 ```
 
 ## Tests
@@ -32,3 +32,9 @@ python3 tests/tunnel.py
 The native DNS test intercepts the Dynamic Store write. The other native tests use dummy form values, a stub browser launcher, synthetic GlobalProtect responses and an isolated inline WebKit view with local HTML. They do not authenticate with a real identity provider. The supervisor test replaces OpenConnect with a local child process. Neither requires administrator privileges. Regenerate the icon with `./scripts/icon.sh`.
 
 Please use synthetic profiles in issues and tests.
+
+## Local images
+
+The builder copies the engines and their non-system Mach-O dependencies from installed Homebrew bottles. It verifies the stock OpenConnect network script, relocates the strongSwan plugin directory to the private session directory and re-signs each executable locally. The source checkout can still use Homebrew directly. The packaged app looks up engines only inside its own bundle.
+
+Run `./packaging/dmg.sh 0.2.0` after building. The smoke check verifies the bundle signature and runs the engines with system-only PATH, including a strongSwan plugin load. It does not configure a VPN. Test on a clean Mac before releasing. These images are local test artifacts. Third-party components retain their licenses. Review corresponding source, license notices, modifications and redistribution obligations for every shipped dependency before publishing a binary. The included Homebrew recipes and available notices are an inventory, not a complete source distribution.

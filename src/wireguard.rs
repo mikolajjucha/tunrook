@@ -1,16 +1,11 @@
 use std::{
     io::{self, Read, Write},
     os::unix::net::UnixStream,
-    path::Path,
     sync::mpsc::Sender,
     time::{Duration, Instant},
 };
 pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -> io::Result<()> {
-    if !["/opt/homebrew/bin", "/usr/local/bin"].iter().any(|dir| {
-        ["wg", "wg-quick", "wireguard-go", "bash"]
-            .iter()
-            .all(|tool| Path::new(dir).join(tool).is_file())
-    }) {
+    if crate::wg_config::installation().is_none() {
         return Err(io::Error::other(
             "Install wireguard-tools and wireguard-go via Homebrew.",
         ));

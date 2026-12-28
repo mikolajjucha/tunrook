@@ -230,6 +230,12 @@ int authenticate(const char *protocol, const char *url, int cancel, StatusCallba
         }
         if (!strcmp(protocol, "anyconnect") || !strcmp(protocol, "gp"))
             register_sso(login);
+        if ([NSBundle.mainBundle.bundlePath hasSuffix:@".app"] &&
+            openconnect_set_cafile(login->vpn, "/etc/ssl/cert.pem")) {
+            openconnect_vpninfo_free(login->vpn);
+            free(login);
+            return 4;
+        }
         openconnect_set_cancel_fd(login->vpn, cancel);
         int failed = openconnect_set_protocol(login->vpn, protocol) ||
                      openconnect_parse_url(login->vpn, url) ||
