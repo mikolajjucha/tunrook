@@ -109,6 +109,7 @@ impl Dashboard {
         for (section, kind, names) in [
             ("WireGuard", Kind::WireGuard, &self.wg),
             ("OpenVPN", Kind::OpenVpn, &self.ovpn),
+            ("IPsec · IKEv2", Kind::Ipsec, &self.ipsec),
         ] {
             add(
                 section,
@@ -179,6 +180,7 @@ mod tests {
     #[test]
     fn same_name_targets_remain_distinct() {
         let mut view = Dashboard {
+            ipsec: vec!["Office".into()],
             wg: vec!["Office".into()],
             ovpn: vec!["Office".into()],
             gateways: vec![
@@ -194,7 +196,8 @@ mod tests {
             .iter()
             .filter(|row| row.profile)
             .collect::<Vec<_>>();
-        assert_eq!(profiles.len(), 3);
+        assert_eq!(profiles.len(), 4);
+        assert!(profiles[1].command != profiles[2].command);
         assert!(profiles.iter().all(|r| r.enabled));
         assert!(profiles[0].command != profiles[1].command);
         view.wg.clear();

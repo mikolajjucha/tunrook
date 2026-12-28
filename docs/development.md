@@ -20,7 +20,7 @@ open target/Tunrook.app
 
 ## Tests
 
-`cargo test --locked` uses synthetic service rows. To also read the local VPN service list, check the installed OpenConnect binary and test Homebrew OpenVPN 2.7+ against a loopback address up to the login prompt and round-trip temporary synthetic Keychain items, run `cargo test --locked -- --include-ignored`. The optional tests also generate disposable PEM and PKCS#12 files and exercise the DNS hook on a null device. Neither command establishes a VPN tunnel or changes macOS DNS.
+`cargo test --locked` uses synthetic service rows. To also read the local VPN service list, check the installed OpenConnect binary and test Homebrew OpenVPN 2.7+ against a loopback address up to the login prompt and round-trip temporary synthetic Keychain items, run `cargo test --locked -- --include-ignored`. Install Homebrew strongSwan for the optional IPsec test. It runs the real `swanctl` against a simulated VICI socket and checks the connection and both synthetic credentials. A separate supervisor test uses a stub command to simulate tunnel startup and disconnect. The optional tests also generate disposable PEM and PKCS#12 files and exercise the DNS hook on a null device. Neither command establishes a VPN tunnel or changes macOS DNS.
 
 To test the inline AppKit forms and the tunnel supervisor with synthetic input, run:
 

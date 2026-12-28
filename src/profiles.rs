@@ -4,6 +4,7 @@ use crate::{ovpn_config, wg_config};
 pub enum Kind {
     WireGuard,
     OpenVpn,
+    Ipsec,
 }
 const LIMIT: usize = wg_config::LIMIT;
 const _: () = assert!(LIMIT == ovpn_config::LIMIT);
@@ -36,6 +37,7 @@ impl Kind {
         match self {
             Self::WireGuard => "conf",
             Self::OpenVpn => "ovpn",
+            Self::Ipsec => "ipsec",
         }
     }
     pub fn list(self) -> Result<Vec<String>, String> {
@@ -81,6 +83,7 @@ impl Kind {
             .read_to_string(&mut data)
             .map_err(|_| "Cannot read configuration as UTF-8.")?;
         let config = match self {
+            Self::Ipsec => return Err("Use the IPsec form.".into()),
             Self::WireGuard => wg_config::parse(&data)?,
             Self::OpenVpn => crate::ovpn_import::import(path, &data)?,
         };
@@ -155,6 +158,12 @@ mod tests {
         let other = Kind::OpenVpn;
         assert_eq!(other.import(&ovpn).unwrap(), name);
         std::fs::remove_file(ca).unwrap();
+        let ike = Kind::Ipsec;
+        let test = r#"{"host":"vpn.invalid","user":"demo","psk":"dummy","remote":"","local":"","subnet":""}"#;
+        ike.store(&name, test).unwrap();
+        let data = ike.read(&name);
+        ike.remove(&name).unwrap();
+        assert_eq!(data.unwrap().as_slice(), test.as_bytes());
         let stored = other.read(&name);
         other.remove(&name).unwrap();
         assert!(

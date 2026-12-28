@@ -21,6 +21,7 @@ pub enum Helper {
     WireGuard,
     OpenVpn,
     OpenConnect,
+    Ipsec,
 }
 
 #[derive(Clone, PartialEq)]
@@ -49,6 +50,9 @@ impl Session {
                 .name("vpn-login".into())
                 .spawn(move || match profile {
                     Target::OpenConnect(g) => openconnect::connect(g, worker_cancel, tx),
+                    Target::Imported(Kind::Ipsec, name) => {
+                        crate::ipsec::connect(name, worker_cancel, tx)
+                    }
                     Target::Imported(Kind::OpenVpn, name) => {
                         crate::openvpn::connect(name, worker_cancel, tx)
                     }
@@ -98,7 +102,10 @@ impl Session {
                 ));
             }
             if self.status != "Stopping…"
-                || matches!(self.gateway, Target::Imported(Kind::WireGuard, _))
+                || matches!(
+                    self.gateway,
+                    Target::Imported(Kind::WireGuard | Kind::Ipsec, _)
+                )
             {
                 result?;
             }
@@ -116,6 +123,15 @@ fn root_peer(socket: &UnixStream) -> bool {
 
 fn helper_path(kind: Helper) -> io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
+    if kind == Helper::Ipsec {
+        return Ok(
+            exe.with_file_name(if exe.ends_with("Contents/MacOS/Tunrook") {
+                "TunrookIPsec"
+            } else {
+                "tunrook-ipsec"
+            }),
+        );
+    }
     if kind == Helper::OpenVpn {
         return Ok(
             exe.with_file_name(if exe.ends_with("Contents/MacOS/Tunrook") {

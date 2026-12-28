@@ -17,7 +17,14 @@ unsafe extern "C" {
 }
 
 pub async fn edit(kind: Option<Kind>, fortinet: bool, cx: &AsyncApp) -> Option<Target> {
-    unsafe { show_editor(kind.map_or(if fortinet { 3 } else { 2 }, |k| k as i32)) };
+    let page = match kind {
+        Some(Kind::Ipsec) => 4,
+        Some(Kind::WireGuard) => 0,
+        Some(Kind::OpenVpn) => 1,
+        None if fortinet => 3,
+        None => 2,
+    };
+    unsafe { show_editor(page) };
     loop {
         cx.background_executor()
             .timer(std::time::Duration::from_millis(70))
@@ -207,6 +214,20 @@ fn save(kind: Option<Kind>, data: &[u8]) -> Result<Target, String> {
             return Err("Enter a profile name up to 180 bytes.".into());
         }
         let config = match kind {
+            Kind::Ipsec => {
+                let p = crate::ipsec_config::Profile {
+                    host: fields.get("host").into(),
+                    user: fields.get("user").into(),
+                    psk: fields.0.get("psk").cloned().unwrap_or_default(),
+                    local: fields.get("local").into(),
+                    remote: fields.get("remote").into(),
+                    subnet: fields.get("subnet").into(),
+                };
+                p.validate()?;
+                Zeroizing::new(
+                    serde_json::to_string(&p).map_err(|_| "Could not save IPsec profile.")?,
+                )
+            }
             Kind::WireGuard => fields.wireguard()?,
             Kind::OpenVpn => fields.openvpn()?,
         };

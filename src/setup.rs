@@ -6,7 +6,6 @@ pub(super) enum Setup {
     Connections,
     Choose,
     Fortinet,
-    Ipsec,
 }
 
 fn choice(
@@ -64,7 +63,6 @@ impl Dashboard {
     pub(super) fn setup_page(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (title, back) = match self.setup {
             Setup::Fortinet => ("FortiClient  /  VPN type", Setup::Choose),
-            Setup::Ipsec => ("FortiClient  /  IPsec VPN", Setup::Fortinet),
             _ => ("New VPN", Setup::Connections),
         };
         let panel = div()
@@ -88,8 +86,7 @@ impl Dashboard {
                     choice("ipsec", "IP", AMBER, "IPsec VPN · IKEv2",
                         "Pre-shared key, EAP, Phase 1 and Phase 2")
                     .on_click(cx.listener(|v, _, _, cx| {
-                        v.setup = Setup::Ipsec;
-                        cx.notify();
+                        v.edit(Some(Kind::Ipsec),cx);
                     }))
                 )
                 .child(
@@ -97,22 +94,10 @@ impl Dashboard {
                         "Remote Gateway and an optional custom port")
                     .on_click(cx.listener(|v, _, _, cx| v.edit(None, cx)))
                 )
-                .child(help("SSL VPN connects in Tunrook. IPsec opens a guide for setting up FortiClient.")),
-            Setup::Ipsec => panel
-                .child(help("Tunrook cannot connect to FortiGate IPsec yet. Create an IPsec VPN in FortiClient."))
-                .child(fact("Connection name", "A label for this connection"))
-                .child(fact("Remote Gateway", "Server IP or hostname from IT"))
-                .child(fact("Authentication", "Use the key and login from IT"))
-                .child(help("Match the IKE version and Phase 1 / 2 settings in your instructions. Enter secrets only in FortiClient."))
-                .child(
-                    div().flex().pl(px(8.)).child(
-                        action("forti-app","Open FortiClient ↗",BLUE)
-                            .on_click(cx.listener(|v,_,_,cx| v.open_forticlient(cx)))
-                    )
-                ),
+                .child(help("Choose IPsec if your instructions mention IKEv2 or a pre-shared key. No FortiClient installation is required.")),
             _ => panel
                 .child(
-                    choice("forti","F",0xf4a097,"FortiClient / FortiGate","IPsec or SSL VPN")
+                    choice("forti","F",0xf4a097,"FortiClient / FortiGate","IPsec · IKEv2 or SSL VPN")
                     .on_click(cx.listener(|v,_,_,cx|{
                         v.setup=Setup::Fortinet;
                         cx.notify();
@@ -161,33 +146,6 @@ impl Dashboard {
                     .on_click(cx.listener(|v, _, _, cx| v.import(Kind::OpenVpn, cx))),
             )
     }
-
-    fn open_forticlient(&mut self, cx: &mut Context<Self>) {
-        self.error = None;
-        cx.spawn(async move |this, cx| {
-            let opened = cx
-                .background_executor()
-                .spawn(async {
-                    std::process::Command::new("/usr/bin/open")
-                        .args(["-b", "com.fortinet.FortiClient"])
-                        .status()
-                        .is_ok_and(|s| s.success())
-                })
-                .await;
-            if !opened {
-                let _ = this.update(cx, |v, cx| {
-                    if v.setup == Setup::Ipsec {
-                        v.error = Some(
-                            "Could not open FortiClient. Ask IT for the macOS installer.".into(),
-                        );
-                        cx.notify();
-                    }
-                });
-            }
-        })
-        .detach();
-        cx.notify();
-    }
 }
 fn help(text: &'static str) -> Div {
     div()
@@ -196,16 +154,4 @@ fn help(text: &'static str) -> Div {
         .text_size(px(12.))
         .text_color(rgb(MUTED))
         .child(text)
-}
-fn fact(name: &'static str, value: &'static str) -> Div {
-    div()
-        .mx(px(14.))
-        .h(px(26.))
-        .flex()
-        .items_center()
-        .border_b_1()
-        .border_color(rgb(LINE))
-        .text_size(px(12.))
-        .child(div().w(px(118.)).text_color(rgb(MUTED)).child(name))
-        .child(value)
 }

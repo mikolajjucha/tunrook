@@ -19,7 +19,9 @@ static NSMutableData *request;
 
 @implementation ProfileEditor
 - (void)updateAction {
-    page_action(self, self.tabs && self.tabs.selectedSegment == 0 ? @"Next →" : @"Save profile");
+    page_action(self, self.tabs && !self.fields[@"psk"] && self.tabs.selectedSegment == 0
+                          ? @"Next →"
+                          : @"Save profile");
 }
 - (void)selectSection:(NSSegmentedControl *)sender {
     page_error(self, @"");
@@ -84,7 +86,8 @@ static NSMutableData *request;
         self.first = control;
 }
 - (void)field:(NSString *)label key:(NSString *)key hint:(NSString *)hint {
-    BOOL secret = [key isEqual:@"PrivateKey"] || [key isEqual:@"PresharedKey"];
+    BOOL secret =
+        [key isEqual:@"psk"] || [key isEqual:@"PrivateKey"] || [key isEqual:@"PresharedKey"];
     NSTextField *field = secret ? [NSSecureTextField new] : [NSTextField new];
     field.bezeled = NO;
     field.drawsBackground = NO;
@@ -225,6 +228,25 @@ static NSMutableData *request;
         @"Enter the Array Networks SSL VPN gateway and its optional port."
     ][sender.selectedItem.tag];
 }
+- (void)ipsec {
+    [self beginSection];
+    [self field:@"Connection name" key:@"name" hint:@"Work"];
+    [self field:@"Remote gateway" key:@"host" hint:@"IP address or vpn.example.com"];
+    [self field:@"Username · EAP" key:@"user" hint:@"Your VPN username"];
+    [self field:@"Pre-shared key · PSK" key:@"psk" hint:@"Paste the key supplied by IT"];
+    [self note:@"The key is saved in Keychain. Enter your account password when connecting. Both "
+               @"phases use SHA-256."];
+    [self beginSection];
+    [self field:@"Local ID · optional" key:@"local" hint:@"Defaults to your username"];
+    [self field:@"Remote ID · optional"
+            key:@"remote"
+           hint:@"Any gateway ID authenticated by the PSK"];
+    [self field:@"Remote network · optional" key:@"subnet" hint:@"10.0.0.0/24"];
+    [self
+        note:
+            @"Leave the network empty to accept routes negotiated with the gateway, possibly all "
+            @"IPv4 traffic. To limit the tunnel to one subnet, enter its IPv4 address and prefix."];
+}
 - (void)gateway {
     [self beginSection];
     if (!self.fortinet) {
@@ -258,13 +280,15 @@ static NSMutableData *request;
 }
 - (BOOL)checkRequired {
     NSArray *keys =
-        self.fields[@"gateway"] ? @[ @"gateway" ]
+        self.fields[@"psk"]       ? @[ @"name", @"host", @"user", @"psk" ]
+        : self.fields[@"gateway"] ? @[ @"gateway" ]
         : self.fields[@"host"]
             ? @[ @"name", @"host", @"port" ]
             : @[ @"name", @"Address", @"PrivateKey", @"Endpoint", @"PublicKey", @"AllowedIPs" ];
     for (NSString *key in keys) {
         NSControl *field = self.fields[key];
-        if (self.tabs && self.tabs.selectedSegment == 0 && ![field isDescendantOf:self.sections[0]])
+        if (self.tabs && !self.fields[@"psk"] && self.tabs.selectedSegment == 0 &&
+            ![field isDescendantOf:self.sections[0]])
             continue;
         if (![field.stringValue
                  stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
@@ -287,7 +311,7 @@ static NSMutableData *request;
 - (BOOL)submit {
     if (![self checkRequired])
         return NO;
-    if (self.tabs && self.tabs.selectedSegment == 0) {
+    if (self.tabs && !self.fields[@"psk"] && self.tabs.selectedSegment == 0) {
         self.tabs.selectedSegment = 1;
         [self selectSection:self.tabs];
         return NO;
@@ -326,9 +350,10 @@ void show_editor(int kind) {
     editor.fields = [NSMutableDictionary dictionary];
     editor.sections = [NSMutableArray array];
     editor.fortinet = kind == 3;
-    if (kind < 2) {
-        NSArray *labels = kind == 0 ? @[ @"This Mac", @"Peer", @"Advanced" ]
-                                    : @[ @"Server", @"Identity", @"DNS" ];
+    if (kind < 2 || kind == 4) {
+        NSArray *labels = kind == 4   ? @[ @"Connection", @"Advanced" ]
+                          : kind == 0 ? @[ @"This Mac", @"Peer", @"Advanced" ]
+                                      : @[ @"Server", @"Identity", @"DNS" ];
         editor.tabs =
             [NSSegmentedControl segmentedControlWithLabels:labels
                                               trackingMode:NSSegmentSwitchTrackingSelectOne
@@ -339,15 +364,17 @@ void show_editor(int kind) {
         editor.tabs.segmentDistribution = NSSegmentDistributionFill;
         [editor addSubview:editor.tabs];
     }
-    if (kind == 0)
+    if (kind == 4)
+        [editor ipsec];
+    else if (kind == 0)
         [editor wireguard];
     else if (kind == 1)
         [editor openvpn];
     else
         [editor gateway];
     present_editor(
-        @[ @"WireGuard", @"OpenVPN", @"Work VPN", @"FortiGate · SSL VPN" ][kind], editor,
-        editor.first,
+        @[ @"WireGuard", @"OpenVPN", @"Work VPN", @"FortiGate · SSL VPN", @"IPsec · IKEv2" ][kind],
+        editor, editor.first,
         ^BOOL {
           return [editor submit];
         },

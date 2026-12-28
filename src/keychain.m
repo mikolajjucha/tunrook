@@ -5,7 +5,7 @@
 static NSMutableDictionary *query(int kind,const char *account) {
     NSMutableDictionary *q = [@{
         (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
-        (__bridge id)kSecAttrService : kind ? @"io.github.mikolajjucha.tunrook.openvpn" : @"io.github.mikolajjucha.tunrook.wireguard"
+        (__bridge id)kSecAttrService : kind == 2 ? @"io.github.mikolajjucha.tunrook.ipsec" : kind ? @"io.github.mikolajjucha.tunrook.openvpn" : @"io.github.mikolajjucha.tunrook.wireguard"
     } mutableCopy];
     if (account)
         q[(__bridge id)kSecAttrAccount] = @(account);

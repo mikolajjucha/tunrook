@@ -1,4 +1,6 @@
 mod editor;
+mod ipsec;
+mod ipsec_config;
 mod setup;
 use setup::Setup;
 mod menu;
@@ -21,6 +23,7 @@ use std::time::Duration;
 struct Dashboard {
     menu: menu::Menu,
     wg: Vec<String>,
+    ipsec: Vec<String>,
     ovpn: Vec<String>,
     setup: Setup,
     show_system: bool,
@@ -99,6 +102,7 @@ impl Dashboard {
     fn imported(&mut self, kind: Kind) -> &mut Vec<String> {
         match kind {
             Kind::WireGuard => &mut self.wg,
+            Kind::Ipsec => &mut self.ipsec,
             Kind::OpenVpn => &mut self.ovpn,
         }
     }
@@ -195,6 +199,7 @@ impl Dashboard {
                 match kind {
                     Kind::WireGuard => "WireGuard",
                     Kind::OpenVpn => "OpenVPN",
+                    Kind::Ipsec => "IPsec · IKEv2",
                 },
             ),
             Target::OpenConnect(g) => (g.display_name().to_owned(), g.label()),
@@ -294,7 +299,7 @@ impl Dashboard {
 
     fn new(cx: &mut Context<Self>) -> Self {
         let mut view = Self::default();
-        for kind in [Kind::WireGuard, Kind::OpenVpn] {
+        for kind in [Kind::WireGuard, Kind::OpenVpn, Kind::Ipsec] {
             match kind.list() {
                 Ok(names) => *view.imported(kind) = names,
                 Err(e) => view.error = Some(e),
@@ -304,7 +309,8 @@ impl Dashboard {
             Ok(rows) => view.gateways = rows,
             Err(_) => view.unreadable = true,
         }
-        if view.wg.is_empty()
+        if view.ipsec.is_empty()
+            && view.wg.is_empty()
             && view.ovpn.is_empty()
             && view.gateways.is_empty()
             && !view.unreadable
@@ -384,13 +390,9 @@ fn action(id: impl Into<ElementId>, label: &'static str, color: u32) -> Stateful
         .h(px(23.))
         .px(px(6.))
         .rounded(px(5.))
-        .when(
-            matches!(
-                label,
-                "Connect" | "Stop" | "+ New VPN" | "Open FortiClient ↗"
-            ),
-            |s| s.bg(rgb(color).opacity(0.09)),
-        )
+        .when(matches!(label, "Connect" | "Stop" | "+ New VPN"), |s| {
+            s.bg(rgb(color).opacity(0.09))
+        })
         .cursor_pointer()
         .text_size(px(12.))
         .text_color(rgb(color))
@@ -493,7 +495,11 @@ impl Render for Dashboard {
                         }),
                 ),
             );
-        if self.wg.is_empty() && self.ovpn.is_empty() && self.gateways.is_empty() {
+        if self.ipsec.is_empty()
+            && self.wg.is_empty()
+            && self.ovpn.is_empty()
+            && self.gateways.is_empty()
+        {
             list = list.child(
                 div()
                     .px_3()
@@ -513,6 +519,13 @@ impl Render for Dashboard {
                 cx,
             ));
         }
+        for (i, name) in self.ipsec.iter().enumerate() {
+            list = list.child(self.tunnel(
+                i + self.wg.len() + self.ovpn.len(),
+                Target::Imported(Kind::Ipsec, name.clone()),
+                cx,
+            ));
+        }
         if self.unreadable {
             list = list.child(
                 div()
@@ -526,7 +539,7 @@ impl Render for Dashboard {
         }
         for (i, g) in self.gateways.iter().enumerate() {
             list = list.child(self.tunnel(
-                i + self.wg.len() + self.ovpn.len(),
+                i + self.ipsec.len() + self.wg.len() + self.ovpn.len(),
                 Target::OpenConnect(g.clone()),
                 cx,
             ));
@@ -560,7 +573,7 @@ impl Render for Dashboard {
                     p.name.clone(),
                     p.state.clone(),
                     dot,
-                    i + self.wg.len() + self.ovpn.len() + self.gateways.len(),
+                    i + self.ipsec.len() + self.wg.len() + self.ovpn.len() + self.gateways.len(),
                     true,
                 );
                 if let Some((label, _)) = p.action() {
@@ -579,7 +592,11 @@ impl Render for Dashboard {
         if let Some(error) = self.read_error.clone() {
             list = list.child(div().p_2().text_color(rgb(RED)).child(error));
         }
-        let n = self.ovpn.len() + self.wg.len() + self.gateways.len() + profiles.len();
+        let n = self.ipsec.len()
+            + self.ovpn.len()
+            + self.wg.len()
+            + self.gateways.len()
+            + profiles.len();
         let status = self
             .session
             .as_ref()

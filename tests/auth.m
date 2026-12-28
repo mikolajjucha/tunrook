@@ -20,12 +20,12 @@ static void paste_fixture(NSTextField *field, NSString *value) {
 }
 
 static void check_editors(NSWindow *window) {
-    for (int kind = 0; kind < 4; kind++) {
+    for (int kind = 0; kind < 5; kind++) {
         NSRect original = window.frame;
         show_editor(kind);
         assert(editor.window == window && !window.attachedSheet);
-        NSString *key = kind >= 2 ? @"gateway" : @"name";
-        if (kind < 2)
+        NSString *key = (kind == 2 || kind == 3) ? @"gateway" : @"name";
+        if (kind < 2 || kind == 4)
             paste_fixture((NSTextField *)editor.fields[key], @"demo.invalid");
         NSButton *submit = nil;
         for (NSView *v in window.contentView.subviews.lastObject.subviews)
@@ -42,7 +42,13 @@ static void check_editors(NSWindow *window) {
             assert(!editor.fields[@"protocol"] && editor.fortinet);
         [submit performClick:nil];
         assert(!request && submit.enabled);
-        if (kind == 0) {
+        if (kind == 4) {
+            assert([editor.fields[@"psk"] isKindOfClass:NSSecureTextField.class]);
+            assert(!editor.fields[@"password"]);
+            editor.fields[@"host"].stringValue = @"vpn.invalid";
+            editor.fields[@"user"].stringValue = @"example.user";
+            paste_fixture((NSTextField *)editor.fields[@"psk"], @"dummy-key");
+        } else if (kind == 0) {
             editor.fields[@"Address"].stringValue = @"10.0.0.2/32";
             editor.fields[@"PrivateKey"].stringValue = @"fixture";
             editor.fields[@"Endpoint"].stringValue = @"demo.invalid:1234";
@@ -65,8 +71,10 @@ static void check_editors(NSWindow *window) {
                                                              options:0
                                                                error:nil];
         assert([data[key] isEqual:@"demo.invalid"]);
-        if (kind >= 2)
+        if (kind == 2 || kind == 3)
             assert([data[@"protocol"] isEqual:kind == 3 ? @"2" : @"0"]);
+        if (kind == 4)
+            assert([data[@"psk"] isEqual:@"dummy-key"] && !data[@"password"]);
         editor_reply("Try again");
         assert(submit.enabled && [editor.fields[key].stringValue isEqual:@"demo.invalid"]);
         if (kind == 1) {
@@ -93,12 +101,15 @@ static void check_page(NSWindow *parent) {
         if ([view isKindOfClass:NSTextField.class] && [(NSTextField *)view isEditable])
             [fields addObject:view];
         if ([view isKindOfClass:NSButton.class] &&
-            [[(NSButton *)view title] isEqualToString:(stage % 3 == 2 ? @"Cancel" : @"Continue")])
+            [[(NSButton *)view title]
+                isEqualToString:(stage == 6                     ? @"Connect"
+                                 : stage == 7 || stage % 3 == 2 ? @"Cancel"
+                                                                : @"Continue")])
             submit = (id)view;
     }
     if (!submit || !fields.count)
         return;
-    if (stage % 3 == 0) {
+    if (stage < 6 && stage % 3 == 0) {
         assert(fields.count == 2);
         assert(![fields[0] isKindOfClass:NSSecureTextField.class]);
         assert([fields[1] isKindOfClass:NSSecureTextField.class]);
@@ -181,6 +192,11 @@ int main(void) {
             assert(window.visible && !window.attachedSheet);
           });
           puts("OpenVPN login, masked passphrase and cancellation passed.");
+          secret[0] = 0;
+          assert(ipsec_prompt("Example", secret, sizeof(secret)) == 1);
+          assert(!strcmp(secret, "123456"));
+          assert(ipsec_prompt("Example", secret, sizeof(secret)) == 0);
+          puts("IPsec profile, masked PSK and EAP password, paste and cancellation passed.");
           exit(0);
         });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC),

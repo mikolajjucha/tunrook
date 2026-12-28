@@ -1,6 +1,24 @@
 # VPN profiles
 
-[Back to Tunrook](../README.md) · [OpenVPN](#openvpn) · [WireGuard](#wireguard) · [OpenConnect](#openconnect) · [System VPN](#system-vpn)
+[Back to Tunrook](../README.md) · [IPsec](#ipsec) · [OpenVPN](#openvpn) · [WireGuard](#wireguard) · [OpenConnect](#openconnect) · [System VPN](#system-vpn)
+
+## IPsec
+
+Install strongSwan with `brew install strongswan`. Choose **+ New VPN → FortiClient / FortiGate → IPsec VPN · IKEv2**. Tunrook starts strongSwan for the session. Leave any other strongSwan daemon stopped.
+
+<img src="images/ipsec.png" width="370" alt="IPsec profile with example gateway, EAP username and a masked key field">
+
+1. Enter a connection name, the **Remote Gateway** IP or hostname without a URL scheme or port, and your **EAP username**.
+2. Paste the **pre-shared key** from IT. Save the profile to the macOS login Keychain. The key authenticates the gateway.
+3. Choose **Connect** in the window or menu bar. Enter your **account password** in Tunrook and authorize the helper in macOS. **Stop** ends the session.
+
+**Advanced** is optional. Local ID defaults to your username. Unless you supply a remote ID, any peer identity authenticated by the shared key is accepted. Use the expected ID if IT provides one. The connection requests a virtual IPv4 address. A blank remote network allows the gateway to negotiate up to all IPv4 traffic. To restrict traffic to one network, enter a CIDR such as `10.10.0.0/16`.
+
+This development build targets IKEv2 with a gateway PSK and client EAP-MSCHAPv2. Phase 1 and Phase 2 offer AES-256 or AES-128 with SHA-256. IKEv1, certificate-based IPsec, custom proposals, IPv6 selectors and interactive challenge prompts are outside this preset. FortiGate compatibility and routing still need testing on a live gateway.
+
+The helper starts a foreground `charon` with its own VICI socket in a private directory. It passes the configuration to `swanctl` through an unlinked temporary file on standard input. Credentials are absent from command arguments. The helper waits for an installed CHILD_SA before reporting a connection and requests daemon shutdown on disconnect or loss of the GUI.
+
+See [strongSwan on macOS](https://docs.strongswan.org/docs/latest/os/macos.html) and the [swanctl configuration reference](https://docs.strongswan.org/docs/latest/swanctl/swanctlConf.html).
 
 ## OpenVPN
 
@@ -73,7 +91,7 @@ Tunrook runs one managed tunnel at a time. System VPN profiles remain independen
 Install the Homebrew client with `brew install openconnect`. Choose **+ New VPN**, then match the client in your instructions.
 
 - **FortiClient / FortiGate → SSL VPN** uses the remote gateway and optional custom port, for example `vpn.example.com:10443`.
-- **FortiClient / FortiGate → IPsec VPN** shows a guide and a button to open FortiClient on your Mac. If your instructions mention IKEv2, Phase 1 and Phase 2, use this path. Tunrook does not establish this tunnel or collect its pre-shared key.
+- For IKEv2 and a pre-shared key, use [IPsec](#ipsec).
 - **Other work VPN** lets you select a [protocol](https://www.infradead.org/openconnect/protocols.html) and enter a gateway such as `vpn.example.com:8443/group`. Give the connection a name or leave it blank to display the address.
 
 <img src="images/gateway.png" width="370" alt="Work VPN client selector and remote gateway field">

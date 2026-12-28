@@ -20,12 +20,13 @@ Built with Rust, [GPUI](https://www.gpui.rs/) and AppKit. Bring your own VPN ser
 
 | Connection | Get started | Highlights |
 | --- | --- | --- |
+| [IPsec / IKEv2](docs/profiles.md#ipsec) | **FortiClient / FortiGate → IPsec VPN** | Pre-shared key, EAP username and password, optional IPv4 subnet |
 | [WireGuard](docs/profiles.md#wireguard) | **WireGuard** or **Import .conf** | Multiple peers, split routes, IPv6 and handshake status |
 | [OpenVPN](docs/profiles.md#openvpn) | **OpenVPN** or **Import .ovpn** | PEM and PKCS#12, encrypted keys and [split DNS](docs/profiles.md#dns) |
 | [OpenConnect](docs/profiles.md#openconnect) | **Other work VPN** | Passwords, MFA and browser sign-in on supported gateways |
 | [macOS VPN](docs/profiles.md#system-vpn) | Expand **macOS VPN** | Start and stop existing system services |
 
-For **FortiClient / FortiGate**, choose **SSL VPN** to connect with OpenConnect. **IPsec VPN** opens a setup guide for FortiClient. Tunrook cannot establish FortiGate IPsec tunnels.
+For **FortiClient / FortiGate**, choose **SSL VPN** to connect with OpenConnect. **IPsec VPN** uses Homebrew strongSwan directly. Neither path requires FortiClient.
 
 Other work VPNs include AnyConnect, GlobalProtect, Pulse Secure, Juniper, F5 and Array. Sign-in options depend on the gateway and installed client.
 
@@ -45,6 +46,7 @@ Install the tools for any additional protocols you use.
 
 ```sh
 brew install wireguard-tools wireguard-go  # WireGuard
+brew install strongswan                    # IPsec / IKEv2
 brew install openvpn                       # OpenVPN 2.7+ for split DNS
 ```
 
@@ -64,7 +66,8 @@ The build produces a locally signed app. macOS asks for administrator approval w
 
 ## Where your data goes
 
-- **WireGuard and OpenVPN** profiles live in your macOS login Keychain. Removing a profile leaves the original files untouched.
+- **IPsec, WireGuard and OpenVPN** profiles live in your macOS login Keychain. Removing a profile leaves the original files untouched.
+- **IPsec** stores the pre-shared key with the profile. Tunrook asks for the EAP password each time you connect.
 - **OpenConnect** saves the gateway address, optional name and protocol locally. Keep secrets out of gateway URLs. Tunrook does not save login passwords.
 - **Tunnel helpers** run with administrator privileges. Use trusted local builds and Homebrew installations. Tunrook does not install a system-wide daemon.
 
