@@ -115,7 +115,7 @@ impl Dashboard {
                             .mt_1()
                             .text_sm()
                             .text_color(rgb(0xb3c3d6))
-                            .child("Choose a protocol, then sign in when you connect."),
+                            .child("Your gateway chooses password or browser sign-in."),
                     ),
             );
         }
@@ -197,7 +197,7 @@ impl Dashboard {
                 .text_color(rgb(0xb3c3d6))
                 .child(match &self.session {
                     Some(session) => session.status,
-                    None => "Closing Tunrook disconnects your OpenConnect session.",
+                    None => "Sign-in opens automatically when you connect.",
                 }),
         )
     }

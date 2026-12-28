@@ -126,6 +126,8 @@ unsafe extern "C" {
         protocol: *const c_char,
         url: *const c_char,
         cancel: i32,
+        status: extern "C" fn(*const c_void, i32),
+        context: *const c_void,
         out: *mut *mut c_void,
     ) -> i32;
     fn send_login(login: *mut c_void, fd: i32, protocol: *const c_char) -> i32;
@@ -138,7 +140,21 @@ impl Drop for Login {
     }
 }
 
+const EXTERNAL: &str = "Complete sign-in in your browser. Select Stop here to cancel.";
+const EMBEDDED: &str = "Complete sign-in in the Tunrook browser window.";
+extern "C" fn auth_status(context: *const c_void, stage: i32) {
+    // authenticate borrows this sender only for the synchronous login call.
+    let tx = unsafe { &*context.cast::<mpsc::Sender<&'static str>>() };
+    let _ = tx.send(match stage {
+        1 => EXTERNAL,
+        2 => EMBEDDED,
+        _ => "Signing in…",
+    });
+}
+
 pub struct Session {
+    browser_started: Option<Instant>,
+    timed_out: bool,
     pub gateway: Gateway,
     pub status: &'static str,
     cancel: UnixStream,
@@ -156,6 +172,8 @@ impl Session {
             .spawn(move || connect(profile, worker_cancel, tx))?;
         Ok(Self {
             gateway,
+            browser_started: None,
+            timed_out: false,
             status: "Contacting the VPN gateway…",
             cancel,
             progress,
@@ -169,8 +187,17 @@ impl Session {
     pub fn poll(&mut self) -> io::Result<bool> {
         if self.status != "Stopping…" {
             for message in self.progress.try_iter() {
+                self.browser_started = matches!(message, EXTERNAL | EMBEDDED).then(Instant::now);
                 self.status = message;
             }
+        }
+        if self.status != "Stopping…"
+            && self
+                .browser_started
+                .is_some_and(|t| t.elapsed() >= Duration::from_secs(300))
+        {
+            self.timed_out = true;
+            self.stop()?;
         }
         if self.worker.as_ref().is_some_and(|t| t.is_finished()) {
             let result = self
@@ -179,6 +206,11 @@ impl Session {
                 .unwrap()
                 .join()
                 .map_err(|_| io::Error::other("VPN worker stopped."))?;
+            if self.timed_out {
+                return Err(io::Error::other(
+                    "Browser sign-in timed out. Connect again to retry.",
+                ));
+            }
             if self.status != "Stopping…" {
                 result?;
             }
@@ -220,6 +252,8 @@ fn connect(
             protocol.as_ptr(),
             url.as_ptr(),
             cancel.as_raw_fd(),
+            auth_status,
+            std::ptr::from_ref(&tx).cast(),
             &mut raw,
         )
     };
@@ -234,6 +268,16 @@ fn connect(
         3 => {
             return Err(io::Error::other(
                 "This sign-in method is not supported yet.",
+            ));
+        }
+        6 => {
+            return Err(io::Error::other(
+                "Cannot open the SSO page. Check the browser and the HTTPS sign-in address.",
+            ));
+        }
+        7 => {
+            return Err(io::Error::other(
+                "Browser sign-in failed. Check the sign-in page and try again.",
             ));
         }
         4 => {
@@ -331,6 +375,44 @@ fn connect(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn browser_events_and_timeout_cancel_the_worker() {
+        let (cancel, mut worker_cancel) = UnixStream::pair().unwrap();
+        worker_cancel
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let (tx, progress) = mpsc::channel::<&'static str>();
+        let context = std::ptr::from_ref(&tx).cast();
+        let mut session = Session {
+            gateway: Gateway::new("anyconnect", "vpn.test").unwrap(),
+            status: "Starting",
+            cancel,
+            progress,
+            browser_started: None,
+            timed_out: false,
+            worker: Some(thread::spawn(move || {
+                assert_eq!(worker_cancel.read(&mut [0])?, 0);
+                Ok(())
+            })),
+        };
+        auth_status(context, 1);
+        assert!(session.poll().unwrap());
+        assert_eq!(session.status, EXTERNAL);
+        auth_status(context, 0);
+        assert!(session.poll().unwrap() && session.browser_started.is_none());
+        auth_status(context, 2);
+        assert!(session.poll().unwrap());
+        assert_eq!(session.status, EMBEDDED);
+        session.browser_started = Some(Instant::now() - Duration::from_secs(301));
+        let error = loop {
+            match session.poll() {
+                Ok(true) => thread::sleep(Duration::from_millis(5)),
+                Ok(false) => panic!("missing timeout"),
+                Err(e) => break e,
+            }
+        };
+        assert!(error.to_string().contains("timed out"));
+    }
     #[test]
     fn rejects_credentials_options_and_bad_urls() {
         for value in [

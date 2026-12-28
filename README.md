@@ -8,7 +8,13 @@ A desktop VPN client for macOS built in Rust with [GPUI](https://www.gpui.rs/).
 
 Install the Homebrew client with `brew install openconnect`. Choose **Add profile**, enter a gateway such as `vpn.example.com:8443/group`, select a [protocol](https://www.infradead.org/openconnect/protocols.html) and save. Options include AnyConnect, GlobalProtect, Fortinet, Pulse, Juniper, F5 and Array. Availability and login methods depend on the installed client and gateway.
 
-**Connect** asks the gateway for its sign-in form using libopenconnect. Enter your username, password and any follow-up verification codes in the macOS sheet. Select a group when the gateway offers one. Browser SSO, hardware tokens and certificate enrollment are not implemented. Untrusted gateway certificates are rejected.
+**Connect** asks the gateway for its sign-in form using libopenconnect. Enter your username, password and any follow-up verification codes in the macOS sheet. Select a group when the gateway offers one. Hardware token configuration and certificate enrollment are not implemented. Untrusted gateway certificates are rejected.
+
+**Browser sign-in** starts automatically when requested by the gateway. No profile migration or manual token entry is needed.
+
+- AnyConnect external SSO opens your default browser. OpenConnect receives the redirect on its local listener. Closing the tab alone does not cancel the attempt. Choose **Stop** in Tunrook.
+- GlobalProtect SAML and embedded AnyConnect SSO open a separate, temporary WebKit window. Check the hostname in the title bar. Closing the window cancels sign-in. Providers that require an external browser may reject embedded sign-in.
+- The browser step times out after five minutes. Browser SSO availability depends on the gateway, identity provider and OpenConnect build. Other protocols keep their existing form-based flow.
 
 After sign-in, macOS asks for authorization to start the tunnel helper. **Stop** and closing the dashboard request disconnection. Only one OpenConnect session can run per window.
 
@@ -26,7 +32,7 @@ No VPN server, account, administrator password, or telemetry is built into Tunro
 
 ## Run locally
 
-Install stable Rust, Xcode and Homebrew OpenConnect on macOS, then run:
+Install stable Rust, Xcode and Homebrew OpenConnect 9.12 or later on macOS, then run:
 
 ```sh
 cargo run --locked
@@ -46,12 +52,11 @@ open target/Tunrook.app
 To test the AppKit login sheet and the tunnel supervisor with synthetic input, run:
 
 ```sh
-clang -fobjc-arc tests/auth.m -framework AppKit $(pkg-config --cflags --libs openconnect) -o target/auth-test
-target/auth-test
+./tests/native.sh
 python3 tests/tunnel.py
 ```
 
-The UI test opens temporary sheets and fills dummy values. The supervisor test replaces OpenConnect with a local child process. Neither requires administrator privileges. Regenerate the icon with `./scripts/icon.sh`.
+The native tests use dummy form values, a stub browser launcher, synthetic GlobalProtect responses and an isolated WebKit window with local HTML. They do not authenticate with a real identity provider. The supervisor test replaces OpenConnect with a local child process. Neither requires administrator privileges. Regenerate the icon with `./scripts/icon.sh`.
 
 ## Planned backends
 

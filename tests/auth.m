@@ -61,6 +61,13 @@ int main(void) {
           login.vpn =
               openconnect_vpninfo_new("Test", reject_certificate, NULL, challenge, quiet, &login);
           assert(login.vpn && !openconnect_parse_url(login.vpn, "https://demo.invalid"));
+          struct oc_form_opt ssoToken = {.type = OC_FORM_OPT_SSO_TOKEN, .name = "token"};
+          struct oc_form_opt ssoUser = {
+              .type = OC_FORM_OPT_SSO_USER, .name = "user", .next = &ssoToken};
+          struct oc_auth_form automaticForm = {
+              .opts = &ssoUser, .message = "SAML REDIRECT authentication in progress"};
+          assert(challenge(&login, &automaticForm) == OC_FORM_RESULT_OK);
+          assert(!ssoToken._value && !ssoUser._value);
           struct oc_form_opt pass = {
               .type = OC_FORM_OPT_PASSWORD, .name = "password", .label = "Password"};
           struct oc_form_opt user = {

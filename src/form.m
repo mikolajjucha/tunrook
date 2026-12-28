@@ -9,7 +9,7 @@ void show_form(void) {
         if (!parent) { result = @""; return; }
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"OpenConnect";
-        alert.informativeText = @"Choose a protocol and enter your VPN gateway.";
+        alert.informativeText = @"Enter your gateway. Browser sign-in opens automatically when required.";
         [alert addButtonWithTitle:@"Save profile"];
         [alert addButtonWithTitle:@"Cancel"];
         NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0,0,320,112)];

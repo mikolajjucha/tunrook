@@ -1,7 +1,13 @@
 use std::{path::Path, process::Command};
 
 fn main() {
-    for name in ["src/form.m", "src/auth.m", "src/tunnel.c"] {
+    for name in [
+        "src/form.m",
+        "src/auth.m",
+        "src/sso.h",
+        "src/sso.m",
+        "src/tunnel.c",
+    ] {
         println!("cargo:rerun-if-changed={name}");
     }
     let prefix = ["/opt/homebrew", "/usr/local"]
@@ -14,11 +20,12 @@ fn main() {
         .expect("Run brew install openconnect first");
     let lib = format!("{prefix}/opt/openconnect");
     cc::Build::new()
-        .files(["src/form.m", "src/auth.m"])
+        .files(["src/form.m", "src/auth.m", "src/sso.m"])
         .include(format!("{lib}/include"))
         .flag("-fobjc-arc")
         .compile("form");
     println!("cargo:rustc-link-lib=framework=AppKit");
+    println!("cargo:rustc-link-lib=framework=WebKit");
     println!("cargo:rustc-link-arg=-Wl,-weak_library,{lib}/lib/libopenconnect.dylib");
     let out = std::env::var("OUT_DIR").unwrap();
     let status = Command::new("xcrun")

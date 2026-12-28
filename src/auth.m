@@ -3,11 +3,12 @@
 #include <unistd.h>
 #include <poll.h>
 
-typedef struct {
-    struct openconnect_info *vpn;
-    int cancel;
-    int error;
-} Login;
+#import "sso.h"
+
+static BOOL automatic(struct oc_form_opt *o) {
+    return o->type == OC_FORM_OPT_HIDDEN || o->type == OC_FORM_OPT_SSO_USER ||
+           o->type == OC_FORM_OPT_SSO_TOKEN || (o->flags & OC_FORM_OPT_IGNORE);
+}
 
 static NSString *text(const char *s) {
     return s ? ([NSString stringWithUTF8String:s] ?: @"") : @"";
@@ -36,8 +37,11 @@ static int challenge(void *data, struct oc_auth_form *form) {
     if (cancelled(login->cancel))
         return OC_FORM_RESULT_CANCELLED;
     int count = 0;
+    BOOL sso = NO;
     for (struct oc_form_opt *o = form->opts; o; o = o->next) {
-        if (o->type == OC_FORM_OPT_HIDDEN || (o->flags & OC_FORM_OPT_IGNORE))
+        if (o->type == OC_FORM_OPT_SSO_TOKEN)
+            sso = YES;
+        if (automatic(o))
             continue;
         if (o->type != OC_FORM_OPT_TEXT && o->type != OC_FORM_OPT_PASSWORD &&
             o->type != OC_FORM_OPT_SELECT && o->type != OC_FORM_OPT_TOKEN) {
@@ -50,6 +54,10 @@ static int challenge(void *data, struct oc_auth_form *form) {
             return OC_FORM_RESULT_ERR;
         }
     }
+    if (!count && sso && !form->error)
+        return OC_FORM_RESULT_OK;
+    if (login->status)
+        login->status(login->context, 0);
     if (!count && !form->message && !form->banner && !form->error)
         return OC_FORM_RESULT_OK;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
@@ -76,7 +84,7 @@ static int challenge(void *data, struct oc_auth_form *form) {
       NSMutableArray<NSControl *> *controls = [NSMutableArray array];
       NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 336, count * 62)];
       for (struct oc_form_opt *o = form->opts; o; o = o->next) {
-          if (o->type == OC_FORM_OPT_HIDDEN || (o->flags & OC_FORM_OPT_IGNORE))
+          if (automatic(o))
               continue;
           CGFloat y = (count - controls.count - 1) * 62;
           NSString *label = text(o->label ?: o->name);
@@ -139,7 +147,7 @@ static int challenge(void *data, struct oc_auth_form *form) {
                        answer = OC_FORM_RESULT_OK;
                        int index = 0;
                        for (struct oc_form_opt *o = form->opts; o; o = o->next) {
-                           if (o->type == OC_FORM_OPT_HIDDEN || (o->flags & OC_FORM_OPT_IGNORE))
+                           if (automatic(o))
                                continue;
                            NSControl *control = controls[index++];
                            const char *value;
@@ -175,7 +183,8 @@ static int challenge(void *data, struct oc_auth_form *form) {
     return answer;
 }
 
-int authenticate(const char *protocol, const char *url, int cancel, Login **out) {
+int authenticate(const char *protocol, const char *url, int cancel, StatusCallback status,
+                 void *context, Login **out) {
     @autoreleasepool {
         if (!&openconnect_init_ssl || openconnect_init_ssl())
             return 4;
@@ -183,18 +192,24 @@ int authenticate(const char *protocol, const char *url, int cancel, Login **out)
         if (!login)
             return 4;
         login->cancel = cancel;
+        login->status = status;
+        login->context = context;
         login->vpn =
             openconnect_vpninfo_new("Tunrook", reject_certificate, NULL, challenge, quiet, login);
         if (!login->vpn) {
             free(login);
             return 4;
         }
+        if (!strcmp(protocol, "anyconnect") || !strcmp(protocol, "gp"))
+            register_sso(login);
         openconnect_set_cancel_fd(login->vpn, cancel);
         int failed = openconnect_set_protocol(login->vpn, protocol) ||
                      openconnect_parse_url(login->vpn, url) ||
                      openconnect_obtain_cookie(login->vpn);
         openconnect_set_cancel_fd(login->vpn, -1);
-        if (failed) {
+        login->context = NULL;
+        login->status = NULL;
+        if (failed || login->error) {
             openconnect_vpninfo_free(login->vpn);
             int error = login->error;
             free(login);
