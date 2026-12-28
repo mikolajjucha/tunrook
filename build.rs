@@ -1,8 +1,38 @@
+use std::{path::Path, process::Command};
+
 fn main() {
-    println!("cargo:rerun-if-changed=src/form.m");
+    for name in ["src/form.m", "src/auth.m", "src/tunnel.c"] {
+        println!("cargo:rerun-if-changed={name}");
+    }
+    let prefix = ["/opt/homebrew", "/usr/local"]
+        .into_iter()
+        .find(|p| {
+            Path::new(p)
+                .join("opt/openconnect/include/openconnect.h")
+                .exists()
+        })
+        .expect("Run brew install openconnect first");
+    let lib = format!("{prefix}/opt/openconnect");
     cc::Build::new()
-        .file("src/form.m")
+        .files(["src/form.m", "src/auth.m"])
+        .include(format!("{lib}/include"))
         .flag("-fobjc-arc")
         .compile("form");
     println!("cargo:rustc-link-lib=framework=AppKit");
+    println!("cargo:rustc-link-arg=-Wl,-weak_library,{lib}/lib/libopenconnect.dylib");
+    let out = std::env::var("OUT_DIR").unwrap();
+    let status = Command::new("xcrun")
+        .args([
+            "clang",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-O2",
+            "src/tunnel.c",
+            "-o",
+            &format!("{out}/TunrookTunnel"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
 }

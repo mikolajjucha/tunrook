@@ -18,6 +18,9 @@ struct Dashboard {
 
 impl Dashboard {
     fn edit(&mut self, cx: &mut Context<Self>) {
+        if self.session.is_some() {
+            return;
+        }
         if self.editing {
             return;
         }
@@ -83,12 +86,13 @@ impl Dashboard {
                         .text_color(rgb(0x83dbc7))
                         .cursor_pointer()
                         .hover(|s| s.underline())
+                        .when(self.session.is_some(), |el| el.opacity(0.45))
                         .child(if self.editing {
                             "Editing…"
                         } else {
                             "+ Add profile"
                         })
-                        .when(!self.unreadable, |el| {
+                        .when(!self.unreadable && self.session.is_none(), |el| {
                             el.on_click(cx.listener(|view, _, _, cx| view.edit(cx)))
                         }),
                 ),
@@ -111,7 +115,7 @@ impl Dashboard {
                             .mt_1()
                             .text_sm()
                             .text_color(rgb(0xb3c3d6))
-                            .child("Choose from seven protocols and sign in through Terminal."),
+                            .child("Choose a protocol, then sign in when you connect."),
                     ),
             );
         }
@@ -192,9 +196,8 @@ impl Dashboard {
                 .text_sm()
                 .text_color(rgb(0xb3c3d6))
                 .child(match &self.session {
-                    Some(s) if s.stopping => "Stopping… If needed, press Control-C in Terminal.",
-                    Some(_) => "Check Terminal for authentication and tunnel status.",
-                    None => "Sign in through Terminal. Closing Tunrook stops the session.",
+                    Some(session) => session.status,
+                    None => "Closing Tunrook disconnects your OpenConnect session.",
                 }),
         )
     }
@@ -239,21 +242,33 @@ impl Dashboard {
         }
         view.refresh(None, cx);
         cx.spawn(async move |this, cx| {
+            let mut tick = 0;
             loop {
-                cx.background_executor().timer(Duration::from_secs(3)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                tick = (tick + 1) % 12;
                 if this
                     .update(cx, |view, cx| {
                         if let Some(session) = view.session.as_mut() {
+                            let old = session.status;
                             match session.poll() {
-                                Ok(true) => {}
-                                Ok(false) => view.session = None,
+                                Ok(true) if session.status == old => {}
+                                Ok(true) => cx.notify(),
+                                Ok(false) => {
+                                    view.session = None;
+                                    cx.notify();
+                                }
                                 Err(e) => {
                                     view.error = Some(e.to_string());
                                     view.session = None;
+                                    cx.notify();
                                 }
                             }
                         }
-                        view.refresh(None, cx);
+                        if tick == 0 {
+                            view.refresh(None, cx);
+                        }
                     })
                     .is_err()
                 {
@@ -264,6 +279,17 @@ impl Dashboard {
         .detach();
         view
     }
+}
+
+fn logo() -> std::sync::Arc<Image> {
+    static ICON: std::sync::OnceLock<std::sync::Arc<Image>> = std::sync::OnceLock::new();
+    ICON.get_or_init(|| {
+        std::sync::Arc::new(Image::from_bytes(
+            ImageFormat::Png,
+            include_bytes!("../assets/rook.png").to_vec(),
+        ))
+    })
+    .clone()
 }
 
 impl Render for Dashboard {
@@ -284,6 +310,10 @@ impl Render for Dashboard {
                     .justify_between()
                     .child(
                         div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(img(logo()).size(px(44.)))
                             .text_2xl()
                             .font_weight(FontWeight::BOLD)
                             .child("Tunrook"),
@@ -299,23 +329,12 @@ impl Render for Dashboard {
                             .on_click(|_, _, cx| cx.open_url(SETTINGS)),
                     ),
             )
-            .child(self.connections(cx))
-            .child(
-                div()
-                    .mt_6()
-                    .mb_3()
-                    .text_sm()
-                    .text_color(rgb(0x9caec2))
-                    .child("macOS VPN profiles"),
-            );
-        if let Some(error) = self.read_error.clone() {
-            return panel.child(div().text_color(rgb(0xffb79d)).child(error));
-        }
+            .child(self.connections(cx));
         if let Some(error) = self.error.clone() {
             panel = panel.child(
                 div()
                     .id("error")
-                    .mb_3()
+                    .mt_3()
                     .text_sm()
                     .text_color(rgb(0xffb79d))
                     .cursor_pointer()
@@ -325,6 +344,17 @@ impl Render for Dashboard {
                         cx.notify();
                     })),
             );
+        }
+        panel = panel.child(
+            div()
+                .mt_6()
+                .mb_3()
+                .text_sm()
+                .text_color(rgb(0x9caec2))
+                .child("macOS VPN profiles"),
+        );
+        if let Some(error) = self.read_error.clone() {
+            return panel.child(div().text_color(rgb(0xffb79d)).child(error));
         }
         let Some(rows) = &self.profiles else {
             return panel.child("Reading profiles…");
@@ -394,15 +424,6 @@ impl Render for Dashboard {
 }
 
 fn main() {
-    let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("--session") {
-        if let Some(socket) = args.next()
-            && let Err(e) = openconnect::run(&socket)
-        {
-            eprintln!("Tunrook: {e}");
-        }
-        return;
-    }
     gpui_platform::application().run(|cx| {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let bounds = Bounds::centered(None, size(px(540.), px(460.)), cx);

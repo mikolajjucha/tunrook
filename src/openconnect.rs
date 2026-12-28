@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::{self, Read, Write},
+    io::{self, Read},
     os::unix::{
         fs::{DirBuilderExt, PermissionsExt},
         net::{UnixListener, UnixStream},
@@ -10,7 +10,6 @@ use std::{
     process::Command,
     time::{Duration, Instant},
 };
-use tempfile::TempDir;
 
 const PROTOCOLS: [(&str, &str); 7] = [
     ("anyconnect", "AnyConnect"),
@@ -72,14 +71,6 @@ impl Gateway {
             protocol: protocol.into(),
         })
     }
-    fn args(&self) -> Result<Vec<String>, String> {
-        let checked = Self::new(&self.protocol, &self.address)?;
-        Ok(vec![
-            format!("--protocol={}", checked.protocol),
-            "--".into(),
-            format!("https://{}", checked.address),
-        ])
-    }
 }
 
 pub fn parse_form(text: &str) -> Result<Option<Gateway>, String> {
@@ -122,144 +113,218 @@ pub fn save(rows: &[Gateway]) -> io::Result<()> {
     Ok(())
 }
 
-// The private directory only contains a launcher and a control socket.
-// No VPN parameters are interpolated into shell code.
+use std::{
+    ffi::{CString, c_char, c_void},
+    os::fd::AsRawFd,
+    process::Stdio,
+    sync::mpsc,
+    thread,
+};
+
+unsafe extern "C" {
+    fn authenticate(
+        protocol: *const c_char,
+        url: *const c_char,
+        cancel: i32,
+        out: *mut *mut c_void,
+    ) -> i32;
+    fn send_login(login: *mut c_void, fd: i32, protocol: *const c_char) -> i32;
+    fn release_login(login: *mut c_void);
+}
+struct Login(*mut c_void);
+impl Drop for Login {
+    fn drop(&mut self) {
+        unsafe { release_login(self.0) }
+    }
+}
+
 pub struct Session {
-    _dir: TempDir,
-    listener: UnixListener,
-    channel: Option<UnixStream>,
-    started: Instant,
     pub gateway: Gateway,
-    pub stopping: bool,
+    pub status: &'static str,
+    cancel: UnixStream,
+    progress: mpsc::Receiver<&'static str>,
+    worker: Option<thread::JoinHandle<io::Result<()>>>,
 }
 
 impl Session {
     pub fn start(gateway: Gateway) -> io::Result<Self> {
-        let dir = tempfile::Builder::new()
-            .prefix("tunrook-")
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir_in("/tmp")?;
-        let socket = dir.path().join("control");
-        let listener = UnixListener::bind(&socket)?;
-        listener.set_nonblocking(true)?;
-        let file = dir.path().join("Tunrook.command");
-        let exe = std::env::current_exe()?;
-        let path = exe
-            .to_str()
-            .ok_or(io::ErrorKind::InvalidInput)?
-            .replace('\'', "'\"'\"'");
-        fs::write(
-            &file,
-            format!(
-                "#!/bin/sh\nexec '{path}' --session '{}'\n",
-                socket.display()
-            ),
-        )?;
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o700))?;
-        if !Command::new("/usr/bin/open")
-            .args(["-a", "Terminal"])
-            .arg(file)
-            .status()?
-            .success()
-        {
-            return Err(io::Error::other("Cannot open Terminal"));
-        }
+        let (cancel, worker_cancel) = UnixStream::pair()?;
+        let (tx, progress) = mpsc::channel();
+        let profile = gateway.clone();
+        let worker = thread::Builder::new()
+            .name("vpn-login".into())
+            .spawn(move || connect(profile, worker_cancel, tx))?;
         Ok(Self {
-            _dir: dir,
-            listener,
-            channel: None,
-            started: Instant::now(),
             gateway,
-            stopping: false,
+            status: "Contacting the VPN gateway…",
+            cancel,
+            progress,
+            worker: Some(worker),
         })
     }
     pub fn stop(&mut self) -> io::Result<()> {
-        if let Some(s) = &mut self.channel {
-            s.shutdown(std::net::Shutdown::Write)?;
-        }
-        self.stopping = true;
-        Ok(())
+        self.status = "Stopping…";
+        self.cancel.shutdown(std::net::Shutdown::Write)
     }
     pub fn poll(&mut self) -> io::Result<bool> {
-        if self.channel.is_none() {
-            if self.stopping {
-                return Ok(false);
-            }
-            match self.listener.accept() {
-                Ok((mut stream, _)) => {
-                    serde_json::to_writer(&stream, &self.gateway)?;
-                    stream.write_all(b"\n")?;
-                    stream.set_nonblocking(true)?;
-                    self.channel = Some(stream);
-                }
-                Err(e)
-                    if e.kind() == io::ErrorKind::WouldBlock
-                        && self.started.elapsed().as_secs() < 30 =>
-                {
-                    return Ok(true);
-                }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    return Err(io::Error::other("Terminal did not start."));
-                }
-                Err(e) => return Err(e),
+        if self.status != "Stopping…" {
+            for message in self.progress.try_iter() {
+                self.status = message;
             }
         }
-        let mut byte = [0];
-        match self.channel.as_mut().unwrap().read(&mut byte) {
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(true),
-            Err(e) => Err(e),
-            Ok(1) if byte[0] == b'!' => {
-                self.stopping = true;
-                Ok(true)
+        if self.worker.as_ref().is_some_and(|t| t.is_finished()) {
+            let result = self
+                .worker
+                .take()
+                .unwrap()
+                .join()
+                .map_err(|_| io::Error::other("VPN worker stopped."))?;
+            if self.status != "Stopping…" {
+                result?;
             }
-            Ok(1) if byte[0] == b'0' || self.stopping => Ok(false),
-            _ => Err(io::Error::other(
-                "OpenConnect ended. Check Terminal for details.",
-            )),
+            return Ok(false);
         }
+        Ok(true)
     }
 }
 
-pub fn run(socket: &str) -> io::Result<()> {
-    use std::io::BufRead;
-    let stream = UnixStream::connect(socket)?;
-    let mut line = String::new();
-    io::BufReader::new(&stream).read_line(&mut line)?;
-    let gateway: Gateway = serde_json::from_str(&line)?;
-    let args = gateway.args().map_err(io::Error::other)?;
-    println!(
-        "Tunrook · {} · {}\nUse Control-C to disconnect.",
-        gateway.label(),
-        gateway.address
-    );
-    let child = Command::new("/usr/bin/sudo")
-        .arg("--")
-        .arg(binary().ok_or(io::ErrorKind::NotFound)?)
-        .args(args)
-        .spawn()?;
-    supervise(stream, child)
+fn root_peer(socket: &UnixStream) -> bool {
+    let (mut user, mut group) = (u32::MAX, u32::MAX);
+    // Only the system-authorized process may receive the session cookie.
+    unsafe { libc::getpeereid(socket.as_raw_fd(), &mut user, &mut group) == 0 && user == 0 }
 }
 
-fn supervise(mut stream: UnixStream, mut child: std::process::Child) -> io::Result<()> {
-    stream.set_nonblocking(true)?;
-    let mut stopping = false;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return stream.write_all(if status.success() { b"0" } else { b"1" });
+fn helper_path() -> io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    if exe.ends_with("Contents/MacOS/Tunrook") {
+        Ok(exe.parent().unwrap().join("TunrookTunnel"))
+    } else {
+        Ok(Path::new(env!("OUT_DIR")).join("TunrookTunnel"))
+    }
+}
+
+fn connect(
+    gateway: Gateway,
+    mut cancel: UnixStream,
+    tx: mpsc::Sender<&'static str>,
+) -> io::Result<()> {
+    let checked = Gateway::new(&gateway.protocol, &gateway.address).map_err(io::Error::other)?;
+    let protocol = CString::new(checked.protocol)?;
+    let url = CString::new(format!("https://{}", checked.address))?;
+    let mut raw = std::ptr::null_mut();
+    let _ = tx.send("Signing in · waiting for the VPN gateway…");
+    // All libopenconnect state stays on this thread. AppKit only borrows a form
+    // while the synchronous callback waits for the sheet to finish.
+    let result = unsafe {
+        authenticate(
+            protocol.as_ptr(),
+            url.as_ptr(),
+            cancel.as_raw_fd(),
+            &mut raw,
+        )
+    };
+    match result {
+        0 if !raw.is_null() => {}
+        1 => return Ok(()),
+        2 => {
+            return Err(io::Error::other(
+                "The gateway certificate could not be verified.",
+            ));
         }
-        if !stopping
-            && !matches!(stream.read(&mut [0]),Err(e) if e.kind()==io::ErrorKind::WouldBlock)
-        {
-            // A live, unreaped child owns this PID. sudo forwards SIGTERM to OpenConnect.
-            unsafe {
-                if libc::kill(child.id() as i32, libc::SIGTERM) != 0 {
-                    eprintln!("Stop failed. Press Control-C in Terminal.");
-                    let _ = stream.write_all(b"!");
-                }
+        3 => {
+            return Err(io::Error::other(
+                "This sign-in method is not supported yet.",
+            ));
+        }
+        4 => {
+            return Err(io::Error::other(
+                "OpenConnect is unavailable. Check your Homebrew installation.",
+            ));
+        }
+        _ => {
+            return Err(io::Error::other(
+                "Sign-in failed. Check your gateway, protocol and credentials.",
+            ));
+        }
+    }
+    let login = Login(raw);
+    cancel.set_nonblocking(true)?;
+    let mut cancelled =
+        || !matches!(cancel.read(&mut [0]),Err(e) if e.kind()==io::ErrorKind::WouldBlock);
+    if cancelled() {
+        return Ok(());
+    }
+    let dir = tempfile::Builder::new()
+        .prefix("tunrook-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")?;
+    let socket = dir.path().join("control");
+    let listener = UnixListener::bind(&socket)?;
+    listener.set_nonblocking(true)?;
+    let _ = tx.send("Allow macOS to create the VPN tunnel…");
+    // Only local paths are passed to AppleScript. The script is constant.
+    const AUTHORIZE: &str = include_str!("authorize.applescript");
+    let mut admin = Command::new("/usr/bin/osascript")
+        .args(["-e", AUTHORIZE])
+        .arg(helper_path()?)
+        .arg(&socket)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let start = Instant::now();
+    let mut stream = loop {
+        if cancelled() || start.elapsed() > Duration::from_secs(120) {
+            drop(listener);
+            drop(dir);
+            let _ = admin.kill();
+            let _ = admin.wait();
+            return Err(io::Error::other("Authorization timed out."));
+        }
+        if admin.try_wait()?.is_some() {
+            return Err(io::Error::other(
+                "Authorization cancelled or tunnel helper unavailable.",
+            ));
+        }
+        match listener.accept() {
+            Ok((s, _)) if root_peer(&s) => break s,
+            Ok(_) => continue,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(100))
             }
-            stopping = true;
+            Err(e) => return Err(e),
         }
-        std::thread::sleep(Duration::from_millis(200));
+    };
+    drop(listener);
+    drop(dir);
+    thread::spawn(move || {
+        let _ = admin.wait();
+    });
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    if unsafe { send_login(login.0, stream.as_raw_fd(), protocol.as_ptr()) } != 0 {
+        return Err(io::Error::other("Could not transfer the VPN session."));
+    }
+    drop(login);
+    let _ = tx.send("Establishing the tunnel…");
+    stream.set_nonblocking(true)?;
+    loop {
+        if cancelled() {
+            return Ok(());
+        }
+        let mut event = [0];
+        match stream.read(&mut event) {
+            Ok(1) if event[0] == b'C' => {
+                let _ = tx.send("Connected");
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(100))
+            }
+            _ => {
+                return Err(io::Error::other(
+                    "The VPN tunnel ended. Check your network and try again.",
+                ));
+            }
+        }
     }
 }
 
@@ -286,19 +351,13 @@ mod tests {
         assert_eq!(parse_form("").unwrap(), None);
     }
     #[test]
-    fn maps_all_menu_choices_to_separate_arguments() {
+    fn maps_all_menu_choices_to_protocols() {
         for (index, (protocol, _)) in PROTOCOLS.iter().enumerate() {
             let g = parse_form(&format!("{index}\nhttps://VPN.test:8443/group"))
                 .unwrap()
                 .unwrap();
-            assert_eq!(
-                g.args().unwrap(),
-                [
-                    format!("--protocol={protocol}"),
-                    "--".into(),
-                    "https://vpn.test:8443/group".into()
-                ]
-            );
+            assert_eq!(g.protocol, *protocol);
+            assert_eq!(g.address, "vpn.test:8443/group");
             assert_eq!(
                 serde_json::from_slice::<Gateway>(&serde_json::to_vec(&g).unwrap()).unwrap(),
                 g
@@ -306,26 +365,9 @@ mod tests {
         }
     }
     #[test]
-    fn stop_and_window_close_terminate_a_mock_process() {
-        for close in [true, false] {
-            let (mut ui, worker) = UnixStream::pair().unwrap();
-            let child = Command::new("/bin/sleep").arg("4").spawn().unwrap();
-            let start = Instant::now();
-            let handle = std::thread::spawn(move || supervise(worker, child));
-            if close {
-                drop(ui);
-            } else {
-                ui.shutdown(std::net::Shutdown::Write).unwrap();
-                let mut status = [0];
-                ui.read_exact(&mut status).unwrap();
-                assert_eq!(status, [b'1']);
-            }
-            let result = handle.join().unwrap();
-            if !close {
-                result.unwrap();
-            }
-            assert!(start.elapsed() < Duration::from_secs(3));
-        }
+    fn rejects_unprivileged_cookie_recipient() {
+        let (a, _b) = UnixStream::pair().unwrap();
+        assert_eq!(root_peer(&a), unsafe { libc::geteuid() == 0 });
     }
     #[test]
     #[ignore = "requires local Homebrew OpenConnect"]
