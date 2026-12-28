@@ -1,0 +1,31 @@
+#import <AppKit/AppKit.h>
+
+// Main-thread only. The sheet runs on the existing AppKit event loop.
+static NSString *result;
+const char *poll_form(void) { return result.UTF8String; }
+void show_form(void) {
+        result = nil;
+        NSWindow *parent = NSApp.keyWindow;
+        if (!parent) { result = @""; return; }
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"OpenConnect";
+        alert.informativeText = @"Enter your VPN gateway. Sign in later in Terminal.";
+        [alert addButtonWithTitle:@"Save profile"];
+        [alert addButtonWithTitle:@"Cancel"];
+        NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0,0,320,112)];
+        NSTextField *gateway = [[NSTextField alloc] initWithFrame:NSMakeRect(0,61,320,24)];
+        gateway.placeholderString = @"vpn.example.com:443/group";
+        NSPopUpButton *protocol = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(-3,0,326,26) pullsDown:NO];
+        [protocol addItemsWithTitles:@[@"Cisco AnyConnect", @"GlobalProtect", @"Fortinet FortiGate", @"Pulse Secure", @"Juniper Network Connect", @"F5 BIG-IP", @"Array Networks"]];
+        NSTextField *addressLabel = [NSTextField labelWithString:@"Gateway"];
+        NSTextField *protocolLabel = [NSTextField labelWithString:@"Protocol"];
+        addressLabel.frame = NSMakeRect(0,88,320,20);
+        protocolLabel.frame = NSMakeRect(0,28,320,20);
+        for (NSView *view in @[addressLabel,gateway,protocolLabel,protocol]) [box addSubview:view];
+        alert.accessoryView = box;
+        alert.window.initialFirstResponder = gateway;
+        [alert beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) {
+            result = response == NSAlertFirstButtonReturn ?
+                [NSString stringWithFormat:@"%ld\n%@", (long)protocol.indexOfSelectedItem, gateway.stringValue] : @"";
+        }];
+}

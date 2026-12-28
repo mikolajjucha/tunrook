@@ -1,10 +1,15 @@
 mod macos;
+mod openconnect;
 use gpui::{prelude::*, *};
 use macos::Profile;
 use std::time::Duration;
 
 #[derive(Default)]
 struct Dashboard {
+    gateways: Vec<openconnect::Gateway>,
+    session: Option<openconnect::Session>,
+    editing: bool,
+    unreadable: bool,
     profiles: Option<Vec<Profile>>,
     error: Option<String>,
     read_error: Option<String>,
@@ -12,6 +17,188 @@ struct Dashboard {
 }
 
 impl Dashboard {
+    fn edit(&mut self, cx: &mut Context<Self>) {
+        if self.editing {
+            return;
+        }
+        self.editing = true;
+        unsafe extern "C" {
+            fn show_form();
+            fn poll_form() -> *const std::ffi::c_char;
+        }
+        // GPUI foreground tasks run on the AppKit thread. Copy before the next sheet.
+        unsafe { show_form() };
+        cx.spawn(async move |this, cx| {
+            let result = loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let ptr = unsafe { poll_form() };
+                if !ptr.is_null() {
+                    break openconnect::parse_form(
+                        &unsafe { std::ffi::CStr::from_ptr(ptr) }.to_string_lossy(),
+                    );
+                }
+            };
+            let _ = this.update(cx, |view, cx| {
+                view.editing = false;
+                match result {
+                    Ok(Some(g)) if !view.gateways.contains(&g) => {
+                        let mut rows = view.gateways.clone();
+                        rows.push(g);
+                        view.persist(rows);
+                    }
+                    Err(e) => view.error = Some(e),
+                    _ => {}
+                }
+                cx.activate(true);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+    fn persist(&mut self, rows: Vec<openconnect::Gateway>) {
+        match openconnect::save(&rows) {
+            Ok(()) => {
+                self.gateways = rows;
+                self.error = None;
+            }
+            Err(e) => self.error = Some(e.to_string()),
+        }
+    }
+
+    fn connections(&self, cx: &mut Context<Self>) -> Div {
+        let mut section = div().mt_5().child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .mb_3()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child("OpenConnect"))
+                .child(
+                    div()
+                        .id("new")
+                        .text_sm()
+                        .text_color(rgb(0x83dbc7))
+                        .cursor_pointer()
+                        .hover(|s| s.underline())
+                        .child(if self.editing {
+                            "Editing…"
+                        } else {
+                            "+ Add profile"
+                        })
+                        .when(!self.unreadable, |el| {
+                            el.on_click(cx.listener(|view, _, _, cx| view.edit(cx)))
+                        }),
+                ),
+        );
+        if self.unreadable {
+            return section.child("Could not read profiles.json. Saving disabled.");
+        }
+        if openconnect::binary().is_none() {
+            return section.child("Install OpenConnect with brew install openconnect.");
+        }
+        if self.gateways.is_empty() {
+            return section.child(
+                div()
+                    .rounded_lg()
+                    .p_4()
+                    .bg(rgb(0x1d2a39))
+                    .child("Add a VPN gateway")
+                    .child(
+                        div()
+                            .mt_1()
+                            .text_sm()
+                            .text_color(rgb(0xb3c3d6))
+                            .child("Choose from seven protocols and sign in through Terminal."),
+                    ),
+            );
+        }
+        for (i, g) in self.gateways.iter().enumerate() {
+            let gateway = g.clone();
+            let active = self.session.as_ref().is_some_and(|s| s.gateway == *g);
+            let mut row = div()
+                .flex()
+                .mb_2()
+                .items_center()
+                .gap_3()
+                .rounded_lg()
+                .bg(rgb(0x1d2a39))
+                .p_4()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().child(g.address.clone()))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(0xb3c3d6))
+                                .mt_1()
+                                .child(g.label()),
+                        ),
+                );
+            if !active {
+                row = row.child(
+                    div()
+                        .id(("remove", i))
+                        .cursor_pointer()
+                        .text_sm()
+                        .text_color(rgb(0xb3c3d6))
+                        .hover(|s| s.underline())
+                        .child("Remove")
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            let mut rows = view.gateways.clone();
+                            rows.remove(i);
+                            view.persist(rows);
+                            cx.notify();
+                        })),
+                );
+            }
+            if self.session.is_none() || active {
+                row = row.child(
+                    div()
+                        .id(("oc", i))
+                        .cursor_pointer()
+                        .rounded_md()
+                        .px_4()
+                        .py_2()
+                        .text_sm()
+                        .text_color(rgb(0x102732))
+                        .bg(rgb(0x83dbc7))
+                        .hover(|s| s.bg(rgb(0xa6ecdc)))
+                        .child(if active { "Stop" } else { "Connect" })
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.error = None;
+                            if let Some(session) = view.session.as_mut() {
+                                if let Err(e) = session.stop() {
+                                    view.error = Some(e.to_string());
+                                }
+                            } else {
+                                match openconnect::Session::start(gateway.clone()) {
+                                    Ok(s) => view.session = Some(s),
+                                    Err(e) => view.error = Some(e.to_string()),
+                                }
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            section = section.child(row);
+        }
+        section.child(
+            div()
+                .text_sm()
+                .text_color(rgb(0xb3c3d6))
+                .child(match &self.session {
+                    Some(s) if s.stopping => "Stopping… If needed, press Control-C in Terminal.",
+                    Some(_) => "Check Terminal for authentication and tunnel status.",
+                    None => "Sign in through Terminal. Closing Tunrook stops the session.",
+                }),
+        )
+    }
+
     fn refresh(&mut self, action: Option<Profile>, cx: &mut Context<Self>) {
         if self.loading {
             return;
@@ -46,11 +233,30 @@ impl Dashboard {
 
     fn new(cx: &mut Context<Self>) -> Self {
         let mut view = Self::default();
+        match openconnect::load() {
+            Ok(rows) => view.gateways = rows,
+            Err(_) => view.unreadable = true,
+        }
         view.refresh(None, cx);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
-                if this.update(cx, |view, cx| view.refresh(None, cx)).is_err() {
+                if this
+                    .update(cx, |view, cx| {
+                        if let Some(session) = view.session.as_mut() {
+                            match session.poll() {
+                                Ok(true) => {}
+                                Ok(false) => view.session = None,
+                                Err(e) => {
+                                    view.error = Some(e.to_string());
+                                    view.session = None;
+                                }
+                            }
+                        }
+                        view.refresh(None, cx);
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -93,6 +299,7 @@ impl Render for Dashboard {
                             .on_click(|_, _, cx| cx.open_url(SETTINGS)),
                     ),
             )
+            .child(self.connections(cx))
             .child(
                 div()
                     .mt_6()
@@ -187,13 +394,22 @@ impl Render for Dashboard {
 }
 
 fn main() {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("--session") {
+        if let Some(socket) = args.next()
+            && let Err(e) = openconnect::run(&socket)
+        {
+            eprintln!("Tunrook: {e}");
+        }
+        return;
+    }
     gpui_platform::application().run(|cx| {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
-        let bounds = Bounds::centered(None, size(px(480.), px(360.)), cx);
+        let bounds = Bounds::centered(None, size(px(540.), px(460.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(380.), px(250.))),
+                window_min_size: Some(size(px(460.), px(340.))),
                 ..Default::default()
             },
             |window, cx| {
