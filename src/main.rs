@@ -1,0 +1,207 @@
+mod macos;
+use gpui::{prelude::*, *};
+use macos::Profile;
+use std::time::Duration;
+
+#[derive(Default)]
+struct Dashboard {
+    profiles: Option<Vec<Profile>>,
+    error: Option<String>,
+    read_error: Option<String>,
+    loading: bool,
+}
+
+impl Dashboard {
+    fn refresh(&mut self, action: Option<Profile>, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        self.loading = true;
+
+        let task = cx.background_executor().spawn(async move {
+            let result = action.map(|p| p.toggle());
+            (result, macos::list())
+        });
+        cx.spawn(async move |this, cx| {
+            let (result, list) = task.await;
+            let _ = this.update(cx, |view, cx| {
+                view.loading = false;
+                view.read_error = None;
+                if let Some(result) = result {
+                    view.error = result.err();
+                }
+                view.profiles = Some(match list {
+                    Ok(rows) => rows,
+                    Err(error) => {
+                        view.read_error = Some(error);
+                        vec![]
+                    }
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn new(cx: &mut Context<Self>) -> Self {
+        let mut view = Self::default();
+        view.refresh(None, cx);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                if this.update(cx, |view, cx| view.refresh(None, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        view
+    }
+}
+
+impl Render for Dashboard {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        const SETTINGS: &str =
+            "x-apple.systempreferences:com.apple.NetworkExtensionSettingsUI.NESettingsUIExtension";
+        let mut panel = div()
+            .id("panel")
+            .size_full()
+            .overflow_y_scroll()
+            .bg(rgb(0x101822))
+            .text_color(rgb(0xf1f6fc))
+            .p_6()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_2xl()
+                            .font_weight(FontWeight::BOLD)
+                            .child("Tunrook"),
+                    )
+                    .child(
+                        div()
+                            .id("settings")
+                            .text_sm()
+                            .text_color(rgb(0x83dbc7))
+                            .cursor_pointer()
+                            .hover(|s| s.underline())
+                            .child("VPN settings")
+                            .on_click(|_, _, cx| cx.open_url(SETTINGS)),
+                    ),
+            )
+            .child(
+                div()
+                    .mt_6()
+                    .mb_3()
+                    .text_sm()
+                    .text_color(rgb(0x9caec2))
+                    .child("macOS VPN profiles"),
+            );
+        if let Some(error) = self.read_error.clone() {
+            return panel.child(div().text_color(rgb(0xffb79d)).child(error));
+        }
+        if let Some(error) = self.error.clone() {
+            panel = panel.child(
+                div()
+                    .id("error")
+                    .mb_3()
+                    .text_sm()
+                    .text_color(rgb(0xffb79d))
+                    .cursor_pointer()
+                    .child(format!("{error}   Dismiss"))
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.error = None;
+                        cx.notify();
+                    })),
+            );
+        }
+        let Some(rows) = &self.profiles else {
+            return panel.child("Reading profiles…");
+        };
+        if rows.is_empty() && self.error.is_none() {
+            return panel.child("Add a profile in VPN settings to get started.");
+        }
+        for (i, p) in rows.iter().enumerate() {
+            let color = if p.state == "Connected" {
+                0x80e0ba
+            } else {
+                0xb3c3d6
+            };
+            let mut row = div()
+                .mb_2()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .rounded_lg()
+                .p_4()
+                .bg(rgb(0x1d2a39))
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(p.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .mt_1()
+                                .text_sm()
+                                .text_color(rgb(color))
+                                .child(p.state.clone()),
+                        ),
+                );
+            if let Some((label, _)) = p.action() {
+                let profile = p.clone();
+                row = row.child(
+                    div()
+                        .id(("action", i))
+                        .flex_none()
+                        .rounded_md()
+                        .px_4()
+                        .py_2()
+                        .text_sm()
+                        .bg(rgb(0x83dbc7))
+                        .text_color(rgb(0x102732))
+                        .child(label)
+                        .when(!self.loading, |el| {
+                            el.cursor_pointer().hover(|s| s.bg(rgb(0xa6ecdc))).on_click(
+                                cx.listener(move |view, _, _, cx| {
+                                    view.refresh(Some(profile.clone()), cx)
+                                }),
+                            )
+                        })
+                        .when(self.loading, |el| el.opacity(0.5)),
+                );
+            }
+            panel = panel.child(row);
+        }
+        panel
+    }
+}
+
+fn main() {
+    gpui_platform::application().run(|cx| {
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        let bounds = Bounds::centered(None, size(px(480.), px(360.)), cx);
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(380.), px(250.))),
+                ..Default::default()
+            },
+            |window, cx| {
+                window.set_window_title("Tunrook");
+                cx.new(Dashboard::new)
+            },
+        )
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}
