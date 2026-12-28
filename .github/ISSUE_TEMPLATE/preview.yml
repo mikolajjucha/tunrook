@@ -1,0 +1,65 @@
+name: Preview feedback
+description: Tell us what worked or where you got stuck, from installation to disconnect.
+title: "[Preview] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report is public.** Never share profiles, logs, screenshots, credentials, keys, hostnames, IP addresses or company names.
+        Use a test network you control or have permission to use. If macOS blocked the installer, you can report that here without continuing.
+  - type: input
+    id: environment
+    attributes:
+      label: Tunrook version, macOS version and chip
+      placeholder: "0.8.2, macOS 27.3, M2"
+    validations:
+      required: true
+  - type: dropdown
+    id: installer
+    attributes:
+      label: Installation method
+      options:
+        - DMG
+        - PKG
+        - Built from source
+        - Other
+  - type: dropdown
+    id: protocol
+    attributes:
+      label: VPN type
+      options:
+        - No profile yet
+        - WireGuard
+        - OpenVPN
+        - OpenConnect
+        - IPsec/IKEv2
+        - macOS system VPN
+        - Unsure
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Last step completed
+      options:
+        - Downloaded the installer
+        - Installed the app
+        - Opened the app
+        - Imported or created a profile
+        - Attempted to connect
+        - Connected
+        - Reached a resource over the VPN
+        - Disconnected
+        - Connected again on another day
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What happened?
+      description: Describe the result in your own words. If something went wrong, what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: discovery
+    attributes:
+      label: Where did you hear about Tunrook?
+      placeholder: "For example, Awesome GPUI"

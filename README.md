@@ -25,9 +25,7 @@
 
 **New in 0.8.2** · See live transfer speed in **Inspect**, cancel a pending connection and spot missing fields while setting up a profile.
 
-**New in 0.8.1** · Version tags now trigger macOS tests, installer builds and checksum verification before publication.
-
-**New in 0.8.0** · Tunrook skips menu rebuilds while idle, checks saved sign-ins in the background and reads routes and DNS in parallel. Policy-based IPsec uses traffic counters from the tunnel directly. Screenshots show sample data.
+[Share your test result](https://github.com/mikolajjucha/tunrook/issues/new?template=preview.yml) · [See all releases](https://github.com/mikolajjucha/tunrook/releases)
 
 ## Quick start
 
@@ -50,7 +48,7 @@ Quit Tunrook before switching versions. If you enabled the helper, disable it be
 
 <br clear="right">
 
-## Connection recovery in 0.7.0
+## Connection recovery
 
 <img align="right" src="docs/images/recovery.png" width="330" alt="Profile recovery settings with timed retries, a TCP service check and an optional WireGuard backup">
 
@@ -64,7 +62,7 @@ Use **Quick Connect** in the menu bar to search profiles. When connected, the sa
 
 <br clear="right">
 
-## Networking in 0.6.0
+## Networking and live traffic
 
 | Profile actions | Connection inspector |
 | --- | --- |
@@ -86,6 +84,21 @@ For a work VPN that should carry only company traffic, open **OpenVPN → Networ
 | A VPN already set up in macOS | **⚙ → macOS VPN** | [System profiles](docs/profiles.md#system-vpn) |
 
 You can also configure **OpenVPN** or **WireGuard** manually. Both FortiGate options work without installing FortiClient. Gateway compatibility and sign-in methods vary.
+
+## Preview testing
+
+The local test suite covers OpenVPN loopback. We’re looking for reports from independent test networks for all four engines. Screenshots use sample data.
+
+| Profile | What to check on your test network |
+| --- | --- |
+| WireGuard | Import a single-peer profile, reach a private test service and disconnect. |
+| OpenVPN | Import an `.ovpn` file with its certificates and check split DNS if configured. |
+| OpenConnect | Try your gateway’s sign-in flow, including MFA or browser sign-in if required. |
+| IPsec/IKEv2 | Check a FortiGate test gateway with a pre-shared key and EAP. |
+
+Use an authorized test network without sensitive traffic. **Traffic can bypass the VPN during a pause or recovery.** The optional PKG helper still needs end-to-end testing with administrator approval.
+
+[Report a successful connection or a blocker](https://github.com/mikolajjucha/tunrook/issues/new?template=preview.yml). Reports are public. Leave out profiles, logs, screenshots, addresses and credentials.
 
 ## Where your data goes
 
