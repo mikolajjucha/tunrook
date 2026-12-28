@@ -160,7 +160,8 @@ BOOL tunrook_update(const uint8_t *bytes, size_t length, int state) {
                 [NSColor.systemTealColor setFill];
                 CGFloat x=160-5*bars.count;
                 for (NSNumber *n in bars) {
-                    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x,1,3,MAX(2,n.integerValue)) xRadius:1.5 yRadius:1.5] fill];
+                    if (n.integerValue > 0)
+                        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x,1,3,MAX(2,n.integerValue)) xRadius:1.5 yRadius:1.5] fill];
                     x+=5;
                 }
                 return YES;

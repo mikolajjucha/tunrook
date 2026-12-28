@@ -355,9 +355,18 @@ impl Dashboard {
                             .text_size(px(11.))
                             .text_color(rgb(MUTED))
                             .font_family("Menlo")
+                            .w(px(56.))
+                            .flex_none()
                             .child(time.to_owned()),
                     )
-                    .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(rgb(color)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(6.))
+                            .h(px(6.))
+                            .rounded_full()
+                            .bg(rgb(color)),
+                    )
                     .child(
                         div()
                             .flex_1()

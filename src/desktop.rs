@@ -333,7 +333,14 @@ impl Desktop {
             && stats.visible
             && let Some(start) = stats.started
         {
-            self.detail = Some(stats.display(start.elapsed().as_secs(), snapshot));
+            let detail = stats.display(start.elapsed().as_secs(), snapshot);
+            let available = detail.traffic.is_some();
+            self.detail = Some(detail);
+            if !available {
+                self.traffic.clear();
+                self.last_bytes = None;
+                return;
+            }
             let total = match stats.source {
                 Some(Sample::SecurityAssociation(_, rx, tx)) => rx.saturating_add(tx),
                 _ if stats.link.is_some() => stats.total.0.saturating_add(stats.total.1),
@@ -358,13 +365,16 @@ impl Desktop {
             }
         }
     }
+    pub fn sampling_traffic(&self) -> bool {
+        self.last_bytes.is_some()
+    }
     pub fn chart(&self) -> Option<(String, Vec<u8>)> {
         let last = *self.traffic.back()?;
         let peak = self.traffic.iter().copied().max().unwrap_or(1).max(1);
         let bars = self
             .traffic
             .iter()
-            .map(|n| (n.saturating_mul(20) / peak) as u8)
+            .map(|n| (u128::from(*n) * 20).div_ceil(u128::from(peak)) as u8)
             .collect();
         Some((format!("{} / s", amount(last)), bars))
     }
@@ -661,6 +671,22 @@ mod tests {
         d.record_traffic(300, now + Duration::from_secs(2));
         assert_eq!(d.chart(), Some(("100 B / s".into(), vec![20])));
         d.record_traffic(400, now + Duration::from_secs(30));
+        assert!(d.chart().is_none());
+    }
+    #[test]
+    fn traffic_distinguishes_idle_from_a_small_sample_and_resets() {
+        let mut d = Desktop::default();
+        let now = Instant::now();
+        d.record_traffic(100, now);
+        assert!(d.chart().is_none());
+        for i in 1..=34 {
+            d.record_traffic(100, now + Duration::from_secs(i));
+        }
+        assert_eq!(d.chart(), Some(("0 B / s".into(), vec![0; 32])));
+        d.record_traffic(101, now + Duration::from_secs(35));
+        d.record_traffic(1101, now + Duration::from_secs(36));
+        assert_eq!(&d.chart().unwrap().1[30..], &[1, 20]);
+        d.record_traffic(0, now + Duration::from_secs(37));
         assert!(d.chart().is_none());
     }
     #[test]

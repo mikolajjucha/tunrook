@@ -169,6 +169,49 @@ impl Dashboard {
         })
         .detach();
     }
+    fn traffic_row(&self) -> Div {
+        let row = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .px(px(crate::EDGE))
+            .h(px(26.))
+            .gap_2()
+            .text_size(px(11.))
+            .text_color(rgb(MUTED))
+            .child("Up + down");
+        let Some((rate, bars)) = self.desktop.chart() else {
+            return row.child(if self.desktop.sampling_traffic() {
+                "Measuring…"
+            } else {
+                "Rate unavailable"
+            });
+        };
+        let graph = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_end()
+            .gap(px(2.))
+            .h(px(20.))
+            .children((0..32 - bars.len()).map(|_| div().flex_1()))
+            .children(bars.into_iter().map(|value| {
+                div()
+                    .flex_1()
+                    .rounded(px(1.5))
+                    .h(px(f32::from(value.max(2))))
+                    .when(value > 0, |s| s.bg(rgb(ACCENT)))
+            }));
+        row.child(graph).child(
+            div()
+                .w(px(90.))
+                .text_right()
+                .font_family("Menlo")
+                .text_color(rgb(ACCENT))
+                .child(rate),
+        )
+    }
     pub fn inspect_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let info = &self.inspector;
         let mut page = div()
@@ -200,7 +243,7 @@ impl Dashboard {
                 ),
             )
             .child(
-                div().px_3().pt_2().text_color(rgb(MUTED)).child(
+                div().px_3().pt_1().text_color(rgb(MUTED)).child(
                     match self
                         .desktop
                         .detail
@@ -213,7 +256,7 @@ impl Dashboard {
                 ),
             )
             .when_some(self.desktop.detail.as_ref(), |s, d| {
-                s.child(crate::metrics(d))
+                s.child(crate::metrics(d)).child(self.traffic_row())
             });
         if let Some(result) = &info.result {
             page = page.child(
@@ -228,7 +271,7 @@ impl Dashboard {
             ("Interface routes", &info.routes),
             ("System DNS · all networks", &info.dns),
         ] {
-            page = page.child(crate::section_label(title));
+            page = page.child(crate::section_label(title).pt_1());
             if rows.is_empty() {
                 page = page.child(
                     div()
@@ -242,7 +285,6 @@ impl Dashboard {
                 page = page.child(
                     div()
                         .px_3()
-                        .py(px(2.))
                         .font_family("Menlo")
                         .text_size(px(11.))
                         .child(row.clone()),

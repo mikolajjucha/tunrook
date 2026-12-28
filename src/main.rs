@@ -406,16 +406,32 @@ impl Dashboard {
             );
         }
         if self.session.is_none() || active.is_some() {
-            line = line.child(
-                action(
-                    ("connect", idx),
-                    if active.is_some() { "Stop" } else { "Connect" },
-                    if active.is_some() { RED } else { ACCENT },
-                )
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.toggle(target.clone(), cx);
-                })),
-            );
+            let state = TunnelAction::for_status(active.map(|s| s.status));
+            let (label, color) = state.display();
+            let control = button(("connect", idx), label, color, ButtonRole::Tunnel)
+                .when(state != TunnelAction::Stopping, |s| {
+                    s.on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
+                        let current = view.session.as_ref();
+                        if event.click_count() == 1
+                            && current.is_none_or(|s| s.gateway == target)
+                            && state == TunnelAction::for_status(current.map(|s| s.status))
+                        {
+                            view.toggle(target.clone(), cx);
+                        }
+                    }))
+                })
+                .when(state == TunnelAction::Stopping, |s| {
+                    s.cursor_default().opacity(0.7)
+                });
+            line = if active.is_some() && !reduced_motion() {
+                line.child(control.with_animation(
+                    (label, idx),
+                    Animation::new(Duration::from_millis(140)),
+                    |s, t| s.opacity(0.7 + 0.3 * t),
+                ))
+            } else {
+                line.child(control)
+            };
         }
         line
     }
@@ -544,10 +560,7 @@ impl Dashboard {
             .bg(rgb(PANEL))
             .child(actions)
             .child(policies);
-        unsafe extern "C" {
-            fn reduce_motion() -> i32;
-        }
-        if unsafe { reduce_motion() } != 0 {
+        if reduced_motion() {
             return controls.into_any_element();
         }
         controls
@@ -784,8 +797,61 @@ const EDGE: f32 = 12.;
 const TOOL: f32 = 24.;
 const ACTIVE: u32 = 0x23312f;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TunnelAction {
+    Connect,
+    Cancel,
+    Stop,
+    Stopping,
+}
+impl TunnelAction {
+    fn for_status(status: Option<&str>) -> Self {
+        match status {
+            None => Self::Connect,
+            Some("Stopping…") => Self::Stopping,
+            Some(
+                "Connected"
+                | openvpn::CONNECTED_DNS
+                | openvpn::SPLIT_DNS
+                | "Recent handshake"
+                | "Interface up · no recent handshake",
+            ) => Self::Stop,
+            Some(_) => Self::Cancel,
+        }
+    }
+    fn display(self) -> (&'static str, u32) {
+        match self {
+            Self::Connect => ("Connect", ACCENT),
+            Self::Stop => ("Stop", RED),
+            Self::Cancel => ("Cancel", AMBER),
+            Self::Stopping => ("Stopping…", MUTED),
+        }
+    }
+}
+fn reduced_motion() -> bool {
+    unsafe extern "C" {
+        fn reduce_motion() -> i32;
+    }
+    unsafe { reduce_motion() != 0 }
+}
 fn action(id: impl Into<ElementId>, label: &'static str, color: u32) -> Stateful<Div> {
-    let primary = label == "+ New VPN";
+    button(id, label, color, ButtonRole::Text)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ButtonRole {
+    Text,
+    Primary,
+    Tunnel,
+}
+
+fn button(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    color: u32,
+    role: ButtonRole,
+) -> Stateful<Div> {
+    let primary = role == ButtonRole::Primary;
     div()
         .id(id)
         .flex_none()
@@ -799,8 +865,8 @@ fn action(id: impl Into<ElementId>, label: &'static str, color: u32) -> Stateful
         .text_size(px(12.))
         .font_weight(FontWeight::NORMAL)
         .text_color(rgb(color))
-        .when(matches!(label, "Connect" | "Stop"), |s| {
-            s.px_2().bg(rgb(color).opacity(0.10))
+        .when(role == ButtonRole::Tunnel, |s| {
+            s.w(px(66.)).px_0().bg(rgb(color).opacity(0.10))
         })
         .when(primary, |s| {
             s.px_2()
@@ -897,9 +963,6 @@ fn heading(title: &'static str) -> Div {
         .child(title)
 }
 fn indicator(color: u32, id: usize, busy: bool) -> AnyElement {
-    unsafe extern "C" {
-        fn reduce_motion() -> i32;
-    }
     let base = div()
         .relative()
         .flex_none()
@@ -907,7 +970,7 @@ fn indicator(color: u32, id: usize, busy: bool) -> AnyElement {
         .flex()
         .items_center()
         .justify_center();
-    if busy && color == AMBER && unsafe { reduce_motion() } == 0 {
+    if busy && color == AMBER && !reduced_motion() {
         return base
             .with_animation(
                 ("progress", id),
@@ -973,15 +1036,17 @@ impl Render for Dashboard {
             .child(
                 heading("Connections")
                     .when(self.session.is_none(), |bar| {
-                        bar.child(action("new", "+ New VPN", ACCENT).on_click(cx.listener(
-                            |v, _, _, cx| {
-                                v.options = None;
-                                v.cancel_pending();
-                                v.setup = Setup::Choose;
-                                v.error = None;
-                                cx.notify();
-                            },
-                        )))
+                        bar.child(
+                            button("new", "+ New VPN", ACCENT, ButtonRole::Primary).on_click(
+                                cx.listener(|v, _, _, cx| {
+                                    v.options = None;
+                                    v.cancel_pending();
+                                    v.setup = Setup::Choose;
+                                    v.error = None;
+                                    cx.notify();
+                                }),
+                            ),
+                        )
                     })
                     .when_some(self.desktop.detail.as_ref(), |bar, info| {
                         bar.child(
@@ -1115,6 +1180,7 @@ impl Render for Dashboard {
                         }),
                     )),
                 );
+            list = list.child(section_label("Startup & recovery"));
             for (bit, label) in [
                 (1, "Launch at login"),
                 (2, "Reconnect after wake"),
@@ -1123,6 +1189,9 @@ impl Render for Dashboard {
                 (64, "Quick Connect · ⌃⌥V"),
                 (8, "Hide Dock icon"),
             ] {
+                if bit == 4 {
+                    list = list.child(section_label("Menu bar & notifications"));
+                }
                 let on = self.desktop.settings & bit != 0;
                 let pending = bit == 1 && self.desktop.settings & 16 != 0;
                 let control = if pending {
@@ -1203,7 +1272,10 @@ impl Render for Dashboard {
                 3 => ("Install the optional PKG to enable the helper.", ""),
                 _ => ("Approve once for future connections", "Enable"),
             };
-            let mut section = heading("VPN helper");
+            let mut section = section_label("VPN helper")
+                .flex()
+                .items_center()
+                .justify_between();
             if self.session.is_none() && !label.is_empty() {
                 section = section.child(action("helper", label, ACCENT).on_click(cx.listener(
                     |v, _, _, cx| {
@@ -1317,6 +1389,7 @@ impl Render for Dashboard {
                     }
                 })
         };
+        let show_count = status.chars().count() <= 22;
         let mut panel = div()
             .size_full()
             .flex()
@@ -1379,6 +1452,8 @@ impl Render for Dashboard {
                     } else {
                         format!("{} saved sign-ins", self.saved.len())
                     }
+                } else if !show_count {
+                    String::new()
                 } else if n == 1 {
                     "1 profile".into()
                 } else {
@@ -1498,6 +1573,20 @@ fn remove_button(idx: usize) -> Stateful<Div> {
 #[cfg(test)]
 mod dashboard_tests {
     use super::{Dashboard, Kind, Target, remove_button};
+    #[test]
+    fn tunnel_actions_follow_confirmed_status() {
+        use super::TunnelAction::*;
+        for (status, action) in [
+            (None, Connect),
+            (Some("Contacting the VPN gateway…"), Cancel),
+            (Some("Waiting for one-time code…"), Cancel),
+            (Some(crate::openvpn::SPLIT_DNS), Stop),
+            (Some("Recent handshake"), Stop),
+            (Some("Stopping…"), Stopping),
+        ] {
+            assert_eq!(super::TunnelAction::for_status(status), action);
+        }
+    }
     #[test]
     fn old_keychain_scan_cannot_restore_a_forgotten_login() {
         let mut v = Dashboard {
