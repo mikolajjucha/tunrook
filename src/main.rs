@@ -183,7 +183,9 @@ impl Dashboard {
             Target::OpenConnect(g) => (g.address.clone(), g.label()),
         };
         let dot = match active.map(|s| s.status) {
-            Some("Connected" | openvpn::CONNECTED_DNS | "Recent handshake") => GREEN,
+            Some(
+                "Connected" | openvpn::CONNECTED_DNS | openvpn::SPLIT_DNS | "Recent handshake",
+            ) => GREEN,
             Some(_) => AMBER,
             None => IDLE,
         };

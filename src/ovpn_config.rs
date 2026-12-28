@@ -160,6 +160,11 @@ fn allowed(parts: &[&str]) -> bool {
                 && (1..=8).contains(&values.len())
                 && values.iter().all(|a| dns_address(a))
         }
+        ["dns", "server", id, "resolve-domains", values @ ..] => {
+            id.parse::<i8>().is_ok()
+                && (1..=16).contains(&values.len())
+                && values.iter().all(|v| dns_domain(v))
+        }
         ["dns", "search-domains", values @ ..] => {
             (1..=16).contains(&values.len()) && values.iter().all(|a| dns_domain(a))
         }

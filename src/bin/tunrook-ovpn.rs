@@ -78,13 +78,18 @@ impl Drop for Client {
     }
 }
 
-fn supervise(ui: &mut UnixStream, mgmt: UnixStream, dns_socket: UnixDatagram) -> io::Result<()> {
-    supervise_with(ui, mgmt, || dns::activate(&dns_socket))
+fn supervise(
+    ui: &mut UnixStream,
+    mgmt: UnixStream,
+    dns_socket: UnixDatagram,
+    requires_routes: bool,
+) -> io::Result<()> {
+    supervise_with(ui, mgmt, || dns::activate(&dns_socket, requires_routes))
 }
 fn supervise_with<T>(
     ui: &mut UnixStream,
     mut mgmt: UnixStream,
-    mut activate: impl FnMut() -> io::Result<Option<T>>,
+    mut activate: impl FnMut() -> io::Result<Option<(T, bool)>>,
 ) -> io::Result<()> {
     let mut resolver = None;
     mgmt.set_nonblocking(false)?;
@@ -139,7 +144,11 @@ fn supervise_with<T>(
                             return Err(err);
                         }
                     };
-                    ui.write_all(if resolver.is_some() { b"S" } else { b"C" })?;
+                    ui.write_all(match &resolver {
+                        Some((_, true)) => b"P",
+                        Some((_, false)) => b"S",
+                        None => b"C",
+                    })?;
                 }
                 "RECONNECTING" => {
                     drop(resolver.take());
@@ -159,19 +168,19 @@ fn run(ui: &mut UnixStream, exe: &str) -> io::Result<()> {
         ovpn_config::parse(std::str::from_utf8(&raw).map_err(|_| io::ErrorKind::InvalidData)?)
             .map_err(io::Error::other)?;
     drop(raw);
+    let requires_routes = config
+        .lines()
+        .any(|line| line.starts_with("dns server ") && line.contains(" resolve-domains "));
     let dir = tempfile::Builder::new()
         .prefix("tunrook-ovpn-")
         .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")?;
-    let callback = dir.path().join("up");
+    let callback = dir.path().join("tunrook-dns");
     std::os::unix::fs::symlink(std::env::current_exe()?, &callback)?;
     let dns_path = dir.path().join("dns");
     let dns_socket = UnixDatagram::bind(&dns_path)?;
-    let hook = format!(
-        "{} --capture-dns {}",
-        callback.display(),
-        dns_path.display()
-    );
+    // dns-updown takes a single executable path, unlike the up hook.
+    let hook = callback.to_str().ok_or(io::ErrorKind::InvalidInput)?;
     let socket = dir.path().join("management");
     let listener = UnixListener::bind(&socket)?;
     listener.set_nonblocking(true)?;
@@ -190,8 +199,12 @@ fn run(ui: &mut UnixStream, exe: &str) -> io::Result<()> {
                 "--auth-nocache",
                 "--script-security",
                 "2",
+                "--ignore-unknown-option",
+                "dns-updown",
+                "--dns-updown",
+                hook,
                 "--up",
-                &hook,
+                hook,
                 "--up-restart",
                 "--verb",
                 "3",
@@ -217,7 +230,7 @@ fn run(ui: &mut UnixStream, exe: &str) -> io::Result<()> {
             return Err(io::ErrorKind::ConnectionAborted.into());
         }
         match listener.accept() {
-            Ok((mgmt, _)) => return supervise(ui, mgmt, dns_socket),
+            Ok((mgmt, _)) => return supervise(ui, mgmt, dns_socket, requires_routes),
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(60))
             }
@@ -226,18 +239,16 @@ fn run(ui: &mut UnixStream, exe: &str) -> io::Result<()> {
     }
 }
 fn main() {
-    let Some(path) = std::env::args_os().nth(1) else {
-        return;
-    };
-    if path == "--capture-dns" {
-        let Some(socket) = std::env::args_os().nth(2) else {
-            std::process::exit(1);
-        };
-        if dns::capture(std::path::Path::new(&socket)).is_err() {
+    let mut args = std::env::args_os();
+    let Some(program) = args.next() else { return };
+    let program = std::path::Path::new(&program);
+    if program.ends_with("tunrook-dns") {
+        if dns::capture(&program.with_file_name("dns")).is_err() {
             std::process::exit(1);
         }
         return;
     }
+    let Some(path) = args.next() else { return };
     let Ok(mut ui) = UnixStream::connect(path) else {
         return;
     };
@@ -268,12 +279,13 @@ mod tests {
             let (mut server, mgmt) = pair();
             let token = Arc::new(());
             let weak = Arc::downgrade(&token);
-            let worker =
-                thread::spawn(move || supervise_with(&mut helper, mgmt, || Ok(weak.upgrade())));
+            let worker = thread::spawn(move || {
+                supervise_with(&mut helper, mgmt, || Ok(weak.upgrade().map(|t| (t, true))))
+            });
             for (state, event, refs) in [
-                ("CONNECTED", b'S', 2),
+                ("CONNECTED", b'P', 2),
                 ("RECONNECTING", b'R', 1),
-                ("CONNECTED", b'S', 2),
+                ("CONNECTED", b'P', 2),
             ] {
                 writeln!(server, ">STATE:1,{state},").unwrap();
                 let mut code = [0];
@@ -308,8 +320,10 @@ mod tests {
         let (mut ui, mut helper) = pair();
         let (mut server, mgmt) = pair();
         let (sender, socket) = UnixDatagram::pair().unwrap();
-        sender.send(br#"{"servers":[],"domains":[]}"#).unwrap();
-        let worker = thread::spawn(move || supervise(&mut helper, mgmt, socket));
+        sender
+            .send(br#"{"Up":{"groups":[],"domains":[]}}"#)
+            .unwrap();
+        let worker = thread::spawn(move || supervise(&mut helper, mgmt, socket, false));
         server
             .write_all(b">PASSWORD:Need 'Auth' username/password\r\n")
             .unwrap();

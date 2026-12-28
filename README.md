@@ -27,9 +27,23 @@ tls-auth ta.key 1
 
 #### DNS
 
-Tunrook uses the DNS options OpenVPN delivers from the profile and server through its fixed up hook. It supports IPv4 and IPv6 servers, `dhcp-option DNS`, `DNS6`, `DOMAIN` and `DOMAIN-SEARCH`, plus `dns server 1 address 10.0.0.53` and `dns search-domains corp.example` on recent OpenVPN versions. OpenVPN determines which pushed options apply.
+Tunrook applies IPv4 and IPv6 DNS settings from the profile and server. OpenVPN determines which pushed options apply. `dhcp-option DNS`, `DNS6`, `DOMAIN` and `DOMAIN-SEARCH` remain supported.
 
-**Connected · VPN DNS** means macOS accepted a temporary default resolver for this session. Search domains expand short names. They do not limit the resolver to those domains. More specific system resolvers and apps using their own DNS may bypass it. Split DNS rules, encrypted DNS directives and Windows DNS blocking are unsupported.
+For **split DNS**, use OpenVPN 2.7 or later. Give each resolver an address and use the same server number for its domain suffixes. The server can also push these rules.
+
+```text
+dns server 1 address 10.0.0.53
+dns server 1 resolve-domains corp.example internal.example
+dns server 2 address fd00::53
+dns server 2 resolve-domains lab.example
+dns search-domains corp.example
+```
+
+With this profile, macOS sends queries for `corp.example`, `internal.example` and their subdomains to `10.0.0.53`. Queries for `lab.example` and its subdomains go to `fd00::53`. Other names keep using existing resolvers. Make sure the VPN routes cover the DNS server addresses.
+
+- **Connected · Split DNS** means at least one resolver has domain rules. A server without `resolve-domains` is a default resolver, even in a mixed configuration.
+- **Connected · VPN DNS** means only default VPN resolvers were registered. Search domains expand short names and do not restrict where queries go.
+- A profile requesting split DNS stops if OpenVPN returns no domain rules. Encrypted DNS directives and Windows DNS blocking are unsupported. Apps using their own resolvers may bypass macOS DNS.
 
 Without DNS servers, existing settings stay in use. If the helper cannot install the supplied resolver, it stops OpenVPN. The temporary registration is released on **Stop**, reconnect or helper exit. Tunrook does not edit persistent network service settings.
 
@@ -88,7 +102,7 @@ open target/Tunrook.app
 
 ## Tests
 
-`cargo test --locked` uses synthetic service rows. To also read the local VPN service list, check the installed OpenConnect binary and test Homebrew OpenVPN against a loopback address up to the login prompt and round-trip temporary synthetic Keychain items, run `cargo test --locked -- --include-ignored`. The optional tests also generate disposable PEM and PKCS#12 files and exercise the DNS hook on a null device. Neither command establishes a VPN tunnel or changes macOS DNS.
+`cargo test --locked` uses synthetic service rows. To also read the local VPN service list, check the installed OpenConnect binary and test Homebrew OpenVPN 2.7+ against a loopback address up to the login prompt and round-trip temporary synthetic Keychain items, run `cargo test --locked -- --include-ignored`. The optional tests also generate disposable PEM and PKCS#12 files and exercise the DNS hook on a null device. Neither command establishes a VPN tunnel or changes macOS DNS.
 
 To test the AppKit login sheet and the tunnel supervisor with synthetic input, run:
 

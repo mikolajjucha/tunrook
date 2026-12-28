@@ -8,11 +8,16 @@ SCDynamicStoreRef tunrook_dns_start(const uint8_t *bytes, size_t length) {
         NSData *data = [NSData dataWithBytes:bytes length:length];
         NSDictionary *settings = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         if (!settings || ![settings[@"servers"] count]) return NULL;
+        NSArray *matches = settings[@"routes"];
+        if (!matches.count) matches = @[@""];
+        NSNumber *order = settings[@"order"] ?: @1;
+        NSMutableArray *orders = [NSMutableArray arrayWithCapacity:matches.count];
+        for (NSUInteger i = 0; i < matches.count; i++) [orders addObject:order];
         NSMutableDictionary *dns = [@{
             (__bridge id)kSCPropNetDNSServerAddresses: settings[@"servers"],
-            (__bridge id)kSCPropNetDNSSupplementalMatchDomains: @[@""],
-            (__bridge id)kSCPropNetDNSSupplementalMatchOrders: @[@1],
-            (__bridge id)kSCPropNetDNSSearchOrder: @1
+            (__bridge id)kSCPropNetDNSSupplementalMatchDomains: matches,
+            (__bridge id)kSCPropNetDNSSupplementalMatchOrders: orders,
+            (__bridge id)kSCPropNetDNSSearchOrder: order
         } mutableCopy];
         if ([settings[@"domains"] count])
             dns[(__bridge id)kSCPropNetDNSSearchDomains] = settings[@"domains"];

@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 use zeroize::Zeroizing;
+pub const SPLIT_DNS: &str = "Connected · Split DNS";
 pub const CONNECTED_DNS: &str = "Connected · VPN DNS";
 unsafe extern "C" {
     fn ovpn_prompt(
@@ -77,6 +78,7 @@ pub fn connect(name: String, mut cancel: UnixStream, tx: Sender<&'static str>) -
             Ok(1) => match event[0] {
                 b'C' => "Connected",
                 b'S' => CONNECTED_DNS,
+                b'P' => SPLIT_DNS,
                 b'R' => "Reconnecting…",
                 b'A' | b'K' => {
                     if stopping || !prompt(&mut stream, &name, event[0] == b'A')? {
