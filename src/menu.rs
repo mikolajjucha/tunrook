@@ -85,6 +85,12 @@ pub struct Menu {
 }
 
 impl Dashboard {
+    fn pending_menu(&self, index: isize) -> Option<Menu> {
+        // Always validate a clicked row against the current profiles, even during menu tracking.
+        let transient = (self.editing, self.waiting(), self.recovery.health);
+        (self.menu_dirty || self.menu_transient != transient || index != -1)
+            .then(|| self.menu_model())
+    }
     fn menu_model(&self) -> Menu {
         let system = if self.system_menu {
             self.profiles.as_deref().unwrap_or_default()
@@ -289,7 +295,9 @@ impl Dashboard {
         if index == -2 {
             self.quick_connect(cx);
         }
-        let mut model = self.menu_model();
+        let Some(mut model) = self.pending_menu(index) else {
+            return;
+        };
         if let Some(row) = self.menu.rows.get(index as usize)
             && row.enabled
             && model.rows.contains(row)
@@ -308,11 +316,14 @@ impl Dashboard {
             }
             model = self.menu_model();
         }
-        if model != self.menu
+        self.menu_transient = (self.editing, self.waiting(), self.recovery.health);
+        self.menu_dirty = model != self.menu;
+        if self.menu_dirty
             && let Ok(json) = serde_json::to_vec(&model.rows)
             && unsafe { tunrook_update(json.as_ptr(), json.len(), model.state) }
         {
             self.menu = model;
+            self.menu_dirty = false;
         }
     }
 }
@@ -362,5 +373,18 @@ mod tests {
         assert!(!view.menu_model().rows.contains(profiles[0]));
         view.editing = true;
         assert!(view.menu_model().rows.iter().all(|r| !r.enabled));
+    }
+
+    #[test]
+    fn idle_ticks_skip_work_but_actions_always_revalidate() {
+        let v = Dashboard::default();
+        assert!(v.pending_menu(-1).is_none());
+        assert!(v.pending_menu(0).is_some());
+        assert!(v.pending_menu(-2).is_some());
+        let mut dirty = Dashboard { editing: true, ..v };
+        assert!(dirty.pending_menu(-1).is_some());
+        dirty.editing = false;
+        dirty.menu_dirty = true;
+        assert!(dirty.pending_menu(-1).is_some());
     }
 }

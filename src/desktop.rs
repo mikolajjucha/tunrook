@@ -333,7 +333,7 @@ impl Desktop {
             && stats.visible
             && let Some(start) = stats.started
         {
-            self.detail = Some(stats.display(start.elapsed().as_secs(), snapshot()));
+            self.detail = Some(stats.display(start.elapsed().as_secs(), snapshot));
             let total = match stats.source {
                 Some(Sample::SecurityAssociation(_, rx, tx)) => rx.saturating_add(tx),
                 _ if stats.link.is_some() => stats.total.0.saturating_add(stats.total.1),
@@ -572,7 +572,7 @@ impl Stats {
             total: (0, 0),
         }
     }
-    fn display(&mut self, seconds: u64, current: Option<Interfaces>) -> Detail {
+    fn display(&mut self, seconds: u64, current: impl FnOnce() -> Option<Interfaces>) -> Detail {
         let clock = format!(
             "{:02}:{:02}:{:02}",
             seconds / 3600,
@@ -587,7 +587,7 @@ impl Stats {
                 *tx,
             );
         }
-        let (Some(before), Some(current)) = (&self.before, current) else {
+        let (Some(before), Some(current)) = (&self.before, current()) else {
             return Detail {
                 clock,
                 ..Default::default()
@@ -776,6 +776,13 @@ mod tests {
         assert!(file("file:///tmp/test.txt").is_err());
     }
     #[test]
+    fn policy_counters_do_not_scan_interfaces() {
+        let mut stats = Stats::new(None);
+        stats.source = Some(Sample::SecurityAssociation(None, 1200, 3400));
+        let detail = stats.display(8, || panic!("unexpected interface scan"));
+        assert_eq!(detail.traffic, Some(("1.2 KB".into(), "3.4 KB".into())));
+    }
+    #[test]
     fn count_only_a_unique_new_tunnel() {
         let mut map = Interfaces::from([("utun0".into(), Network::default())]);
         let mut stats = Stats::new(Some(map.clone()));
@@ -790,7 +797,7 @@ mod tests {
                 ip: "10.1.1.3".into(),
             },
         );
-        let detail = stats.display(3661, Some(map.clone()));
+        let detail = stats.display(3661, || Some(map.clone()));
         assert_eq!(detail.traffic.as_ref().unwrap().1, "1.2 KB");
         let line = detail.to_string();
         assert!(line.contains("01:01:01 · 10.1.1.3") && line.contains("1.2 KB"));
@@ -802,8 +809,8 @@ mod tests {
                 ..Default::default()
             },
         );
-        stats.display(3662, Some(map.clone()));
+        stats.display(3662, || Some(map.clone()));
         assert_eq!(stats.total.0, u32::MAX as u64 + 5);
-        assert_eq!(ambiguous.display(2, Some(map)).to_string(), "00:00:02");
+        assert_eq!(ambiguous.display(2, || Some(map)).to_string(), "00:00:02");
     }
 }

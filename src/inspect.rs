@@ -106,14 +106,13 @@ impl Dashboard {
         let generation = self.inspector.generation;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (routes, dns) = cx
+            let routes_task = cx
                 .background_executor()
-                .spawn(async move {
-                    let table = lines("/usr/sbin/netstat", &["-rn"]);
-                    let dns = lines("/usr/sbin/scutil", &["--dns"]);
-                    (routes(&table, &device), resolvers(&dns))
-                })
-                .await;
+                .spawn(async move { routes(&lines("/usr/sbin/netstat", &["-rn"]), &device) });
+            let dns_task = cx
+                .background_executor()
+                .spawn(async { resolvers(&lines("/usr/sbin/scutil", &["--dns"])) });
+            let (routes, dns) = (routes_task.await, dns_task.await);
             let _ = this.update(cx, |v, cx| {
                 if v.inspector.generation == generation {
                     v.inspector.routes = routes;

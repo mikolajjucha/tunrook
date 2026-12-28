@@ -34,6 +34,8 @@ use std::time::Duration;
 #[derive(Default)]
 struct Dashboard {
     menu: menu::Menu,
+    menu_dirty: bool,
+    menu_transient: (bool, bool, Option<&'static str>),
     recovery: recovery::Recovery,
     wifi: wifi::Wifi,
     inspector: inspect::Inspector,
@@ -48,6 +50,8 @@ struct Dashboard {
     show_system: bool,
     broker: i32,
     saved: Vec<Target>,
+    saved_generation: u64,
+    reading_saved: bool,
     system_menu: bool,
     gateways: Vec<openconnect::Gateway>,
     session: Option<session::Session>,
@@ -295,8 +299,12 @@ impl Dashboard {
         .detach();
     }
 
-    fn refresh_saved(&mut self) {
-        self.saved = self
+    fn refresh_saved(&mut self, cx: &mut Context<Self>) {
+        self.saved_generation += 1;
+        let generation = self.saved_generation;
+        self.reading_saved = true;
+        self.saved.clear();
+        let candidates: Vec<_> = self
             .ovpn
             .iter()
             .map(|n| Target::Imported(Kind::OpenVpn, n.clone()))
@@ -306,8 +314,30 @@ impl Dashboard {
                     .map(|n| Target::Imported(Kind::Ipsec, n.clone())),
             )
             .chain(self.gateways.iter().cloned().map(Target::OpenConnect))
-            .filter(Target::has_login)
             .collect();
+        let scan = cx.background_executor().spawn(async move {
+            candidates
+                .into_iter()
+                .filter(Target::has_login)
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let saved = scan.await;
+            let _ = this.update(cx, |view, cx| {
+                if view.finish_saved(generation, saved) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+    fn finish_saved(&mut self, generation: u64, saved: Vec<Target>) -> bool {
+        if generation != self.saved_generation {
+            return false;
+        }
+        self.saved = saved;
+        self.reading_saved = false;
+        true
     }
     fn tunnel(&self, idx: usize, target: Target, cx: &mut Context<Self>) -> Div {
         let active = self.session.as_ref().filter(|s| s.gateway == target);
@@ -579,17 +609,18 @@ impl Dashboard {
             let (result, list) = task.await;
             let _ = this.update(cx, |view, cx| {
                 view.loading = false;
-                view.read_error = None;
+                let (profiles, error) = match list {
+                    Ok(rows) => (rows, None),
+                    Err(error) => (vec![], Some(error)),
+                };
+                let changed = result.is_some()
+                    || view.profiles.as_ref() != Some(&profiles)
+                    || view.read_error != error;
+                view.read_error = error;
                 if let Some(result) = result {
                     view.error = result.err();
                 }
-                view.profiles = Some(match list {
-                    Ok(rows) => rows,
-                    Err(error) => {
-                        view.read_error = Some(error);
-                        vec![]
-                    }
-                });
+                view.profiles = Some(profiles);
                 if let Some(profile) = view.queued_system.take()
                     && view
                         .profiles
@@ -598,18 +629,21 @@ impl Dashboard {
                 {
                     view.refresh(Some(profile), cx);
                 }
-                cx.notify();
+                if changed {
+                    cx.notify();
+                }
             });
         })
         .detach();
-        cx.notify();
     }
 
     fn new(cx: &mut Context<Self>) -> Self {
         let mut view = Self {
+            menu_dirty: true,
             system_menu: menu::system_enabled(),
             ..Self::default()
         };
+        cx.observe_self(|view, _| view.menu_dirty = true).detach();
         for kind in [Kind::WireGuard, Kind::OpenVpn, Kind::Ipsec] {
             match kind.list() {
                 Ok(names) => *view.imported(kind) = names,
@@ -696,7 +730,7 @@ impl Dashboard {
                                 }
                             }
                             if refresh {
-                                view.refresh_saved();
+                                view.refresh_saved(cx);
                             }
                         }
                         view.recovery_tick(cx);
@@ -1129,7 +1163,11 @@ impl Render for Dashboard {
                         .py_2()
                         .text_size(px(12.))
                         .text_color(rgb(MUTED))
-                        .child("Select Remember in Keychain when you sign in."),
+                        .child(if self.reading_saved {
+                            "Checking Keychain…"
+                        } else {
+                            "Select Remember in Keychain when you sign in."
+                        }),
                 );
             }
             for (i, t) in self.saved.iter().cloned().enumerate() {
@@ -1151,7 +1189,7 @@ impl Render for Dashboard {
                         move |v, _, _, cx| {
                             if !v.session.as_ref().is_some_and(|s| s.gateway == t) {
                                 v.error = t.forget_login().err();
-                                v.refresh_saved();
+                                v.refresh_saved(cx);
                                 cx.notify();
                             }
                         },
@@ -1334,7 +1372,9 @@ impl Render for Dashboard {
                 .child(img(logo()).size(px(16.)).mr_1())
                 .child(div().flex_1().min_w_0().child(status))
                 .child(if self.show_system && !self.activity {
-                    if self.saved.len() == 1 {
+                    if self.reading_saved {
+                        String::new()
+                    } else if self.saved.len() == 1 {
                         "1 saved sign-in".to_owned()
                     } else {
                         format!("{} saved sign-ins", self.saved.len())
@@ -1387,7 +1427,7 @@ impl Render for Dashboard {
                         if v.show_system {
                             v.desktop.refresh();
                             v.broker = unsafe { broker_status() };
-                            v.refresh_saved();
+                            v.refresh_saved(cx);
                             v.refresh(None, cx);
                         }
                         cx.notify();
@@ -1456,8 +1496,20 @@ fn remove_button(idx: usize) -> Stateful<Div> {
     action(("remove", idx), "Remove", RED)
 }
 #[cfg(test)]
-mod button_tests {
-    use super::remove_button;
+mod dashboard_tests {
+    use super::{Dashboard, Kind, Target, remove_button};
+    #[test]
+    fn old_keychain_scan_cannot_restore_a_forgotten_login() {
+        let mut v = Dashboard {
+            saved_generation: 2,
+            reading_saved: true,
+            ..Default::default()
+        };
+        assert!(!v.finish_saved(1, vec![Target::Imported(Kind::OpenVpn, "Old".into())]));
+        assert!(v.reading_saved && v.saved.is_empty());
+        assert!(v.finish_saved(2, vec![]));
+        assert!(!v.reading_saved);
+    }
     #[test]
     fn remove_button_builds_without_duplicate_hover() {
         let _button = remove_button(0);

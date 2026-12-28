@@ -175,6 +175,7 @@ impl Dashboard {
                 if v.editing || v.wifi.rules.is_empty() {
                     return;
                 }
+                let changed = v.wifi.current != ssid || v.wifi.unavailable != ssid.is_none();
                 if v.wifi.observe(ssid)
                     && !v.recovery.waiting()
                     && v.session.is_none()
@@ -184,7 +185,9 @@ impl Dashboard {
                     v.desktop
                         .schedule_wifi(target, Instant::now() + Duration::from_secs(3));
                 }
-                cx.notify();
+                if changed {
+                    cx.notify();
+                }
             });
         })
         .detach();
