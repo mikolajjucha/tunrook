@@ -4674,6 +4674,7 @@ dependencies = [
 name = "tunrook"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "cc",
  "gpui",
  "gpui_platform",
@@ -4682,6 +4683,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "url",
+ "zeroize",
 ]
 
 [[package]]

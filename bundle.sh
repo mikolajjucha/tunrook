@@ -7,6 +7,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp assets/Tunrook.icns "$app/Contents/Resources/"
 xcrun clang -Wall -Wextra -Werror -O2 src/tunnel.c -o "$app/Contents/MacOS/TunrookTunnel"
 codesign --force --sign - "$app/Contents/MacOS/TunrookTunnel"
+cp target/debug/tunrook-wg "$app/Contents/MacOS/TunrookWG"
+codesign --force --sign - "$app/Contents/MacOS/TunrookWG"
 cp target/debug/tunrook "$app/Contents/MacOS/Tunrook"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

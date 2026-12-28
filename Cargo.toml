@@ -1,11 +1,13 @@
 [package]
 name = "tunrook"
+default-run = "tunrook"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
 
 [dependencies]
+base64 = "0.23.1"
 gpui = { version = "0.3", default-features = false }
 gpui_platform = { version = "0.3", default-features = false, features = ["runtime_shaders", "font-kit"] }
 libc = "0.2.192"
@@ -13,6 +15,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tempfile = "3.27.0"
 url = "2.5.9"
+zeroize = "1.9.2"
 
 [profile.dev]
 debug = 0

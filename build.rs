@@ -3,6 +3,7 @@ use std::{path::Path, process::Command};
 fn main() {
     for name in [
         "src/form.m",
+        "src/keychain.m",
         "src/auth.m",
         "src/sso.h",
         "src/sso.m",
@@ -20,13 +21,14 @@ fn main() {
         .expect("Run brew install openconnect first");
     let lib = format!("{prefix}/opt/openconnect");
     cc::Build::new()
-        .files(["src/form.m", "src/auth.m", "src/sso.m"])
+        .files(["src/keychain.m", "src/form.m", "src/auth.m", "src/sso.m"])
         .include(format!("{lib}/include"))
         .flag("-fobjc-arc")
         .compile("form");
     println!("cargo:rustc-link-lib=framework=AppKit");
+    println!("cargo:rustc-link-lib=framework=Security");
     println!("cargo:rustc-link-lib=framework=WebKit");
-    println!("cargo:rustc-link-arg=-Wl,-weak_library,{lib}/lib/libopenconnect.dylib");
+    println!("cargo:rustc-link-arg-bin=tunrook=-Wl,-weak_library,{lib}/lib/libopenconnect.dylib");
     let out = std::env::var("OUT_DIR").unwrap();
     let status = Command::new("xcrun")
         .args([

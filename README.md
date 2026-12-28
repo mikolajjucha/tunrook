@@ -4,9 +4,20 @@ A desktop VPN client for macOS built in Rust with [GPUI](https://www.gpui.rs/).
 
 ## What works today
 
+### WireGuard
+
+Install the tools with `brew install wireguard-tools wireguard-go`. Click **Import .conf** and select a trusted WireGuard client configuration. Tunrook uses the filename as the profile name and stores the validated configuration in your macOS login Keychain. It leaves the original file untouched. Duplicate names are rejected. Use **×** to remove a saved profile.
+
+- Supports IPv4 and IPv6, multiple peers, DNS, MTU, split and default routes, preshared keys and keepalive. Supply an interface address and private key, a public key and allowed IPs for each peer, and at least one endpoint.
+- Only UTF-8 files up to 256 KB are accepted. Shell hooks, SaveConfig and unsupported settings are rejected. Review DNS and routes before connecting.
+- **Connect** requests macOS authorization. A separate helper runs Homebrew wg-quick and wireguard-go. A private temporary configuration under `/private/var/run` is cleared after startup and removed at teardown. Only use trusted builds and Homebrew installations.
+- Amber means the interface is starting or has no recent handshake. Green means at least one peer completed a handshake within three minutes. A quiet tunnel can be idle until you send traffic. **Stop** or closing Tunrook requests disconnection.
+
+Tunrook runs one managed tunnel at a time. System VPN profiles remain independent.
+
 ### OpenConnect
 
-Install the Homebrew client with `brew install openconnect`. Choose **Add profile**, enter a gateway such as `vpn.example.com:8443/group`, select a [protocol](https://www.infradead.org/openconnect/protocols.html) and save. Options include AnyConnect, GlobalProtect, Fortinet, Pulse, Juniper, F5 and Array. Availability and login methods depend on the installed client and gateway.
+Install the Homebrew client with `brew install openconnect`. Choose **+ Add gateway**, enter a gateway such as `vpn.example.com:8443/group`, select a [protocol](https://www.infradead.org/openconnect/protocols.html) and save. Options include AnyConnect, GlobalProtect, Fortinet, Pulse, Juniper, F5 and Array. Availability and login methods depend on the installed client and gateway.
 
 **Connect** asks the gateway for its sign-in form using libopenconnect. Enter your username, password and any follow-up verification codes in the macOS sheet. Select a group when the gateway offers one. Hardware token configuration and certificate enrollment are not implemented. Untrusted gateway certificates are rejected.
 
@@ -24,7 +35,7 @@ Profiles store only the address and protocol in `~/Library/Application Support/T
 
 ### System VPN
 
-Tunrook lists existing macOS VPN services, refreshes their status every three seconds, and offers Connect and Disconnect for enabled services in a stable state. Use **VPN settings** to manage profiles.
+Tunrook lists existing macOS VPN services, refreshes their status every three seconds, and offers Connect and Disconnect for enabled services in a stable state. Use **Settings** to manage profiles.
 
 Tunrook calls the system utility `/usr/sbin/scutil --nc` with the service UUID. macOS and the installed provider handle authentication and tunneling. Some providers require their own app. A listed profile does not guarantee that the provider accepts start or stop requests. Closing Tunrook leaves these system profiles alone.
 
@@ -35,6 +46,7 @@ No VPN server, account, administrator password, or telemetry is built into Tunro
 Install stable Rust, Xcode and Homebrew OpenConnect 9.12 or later on macOS, then run:
 
 ```sh
+cargo build --locked --bins
 cargo run --locked
 ```
 
@@ -47,7 +59,7 @@ open target/Tunrook.app
 
 ## Tests
 
-`cargo test --locked` uses synthetic service rows. To also read the local VPN service list, run `cargo test --locked -- --include-ignored`. Neither command starts or stops a connection.
+`cargo test --locked` uses synthetic service rows. To also read the local VPN service list, check the installed OpenConnect binary and round-trip a temporary synthetic Keychain item, run `cargo test --locked -- --include-ignored`. Neither command starts or stops a connection.
 
 To test the AppKit login sheet and the tunnel supervisor with synthetic input, run:
 
@@ -60,8 +72,7 @@ The native tests use dummy form values, a stub browser launcher, synthetic Globa
 
 ## Planned backends
 
-1. WireGuard with configuration import.
-2. OpenVPN with profile import.
+OpenVPN with profile import.
 
 Please use synthetic profiles in issues and tests.
 

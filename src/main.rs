@@ -1,13 +1,18 @@
+mod session;
+mod wireguard;
+use session::Target;
 mod macos;
 mod openconnect;
+mod wg_config;
 use gpui::{prelude::*, *};
 use macos::Profile;
 use std::time::Duration;
 
 #[derive(Default)]
 struct Dashboard {
+    wg: Vec<String>,
     gateways: Vec<openconnect::Gateway>,
-    session: Option<openconnect::Session>,
+    session: Option<session::Session>,
     editing: bool,
     unreadable: bool,
     profiles: Option<Vec<Profile>>,
@@ -71,137 +76,145 @@ impl Dashboard {
         }
     }
 
-    fn connections(&self, cx: &mut Context<Self>) -> Div {
-        let mut section = div().mt_5().child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .mb_3()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("OpenConnect"))
-                .child(
-                    div()
-                        .id("new")
-                        .text_sm()
-                        .text_color(rgb(0x83dbc7))
-                        .cursor_pointer()
-                        .hover(|s| s.underline())
-                        .when(self.session.is_some(), |el| el.opacity(0.45))
-                        .child(if self.editing {
-                            "Editing…"
-                        } else {
-                            "+ Add profile"
-                        })
-                        .when(!self.unreadable && self.session.is_none(), |el| {
-                            el.on_click(cx.listener(|view, _, _, cx| view.edit(cx)))
-                        }),
-                ),
-        );
-        if self.unreadable {
-            return section.child("Could not read profiles.json. Saving disabled.");
+    fn import(&mut self, cx: &mut Context<Self>) {
+        if self.editing {
+            return;
         }
-        if openconnect::binary().is_none() {
-            return section.child("Install OpenConnect with brew install openconnect.");
-        }
-        if self.gateways.is_empty() {
-            return section.child(
-                div()
-                    .rounded_lg()
-                    .p_4()
-                    .bg(rgb(0x1d2a39))
-                    .child("Add a VPN gateway")
-                    .child(
-                        div()
-                            .mt_1()
-                            .text_sm()
-                            .text_color(rgb(0xb3c3d6))
-                            .child("Your gateway chooses password or browser sign-in."),
-                    ),
-            );
-        }
-        for (i, g) in self.gateways.iter().enumerate() {
-            let gateway = g.clone();
-            let active = self.session.as_ref().is_some_and(|s| s.gateway == *g);
-            let mut row = div()
-                .flex()
-                .mb_2()
-                .items_center()
-                .gap_3()
-                .rounded_lg()
-                .bg(rgb(0x1d2a39))
-                .p_4()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().truncate().child(g.address.clone()))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(0xb3c3d6))
-                                .mt_1()
-                                .child(g.label()),
-                        ),
-                );
-            if !active {
-                row = row.child(
-                    div()
-                        .id(("remove", i))
-                        .cursor_pointer()
-                        .text_sm()
-                        .text_color(rgb(0xb3c3d6))
-                        .hover(|s| s.underline())
-                        .child("Remove")
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            let mut rows = view.gateways.clone();
-                            rows.remove(i);
-                            view.persist(rows);
-                            cx.notify();
-                        })),
-                );
-            }
-            if self.session.is_none() || active {
-                row = row.child(
-                    div()
-                        .id(("oc", i))
-                        .cursor_pointer()
-                        .rounded_md()
-                        .px_4()
-                        .py_2()
-                        .text_sm()
-                        .text_color(rgb(0x102732))
-                        .bg(rgb(0x83dbc7))
-                        .hover(|s| s.bg(rgb(0xa6ecdc)))
-                        .child(if active { "Stop" } else { "Connect" })
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.error = None;
-                            if let Some(session) = view.session.as_mut() {
-                                if let Err(e) = session.stop() {
-                                    view.error = Some(e.to_string());
-                                }
-                            } else {
-                                match openconnect::Session::start(gateway.clone()) {
-                                    Ok(s) => view.session = Some(s),
-                                    Err(e) => view.error = Some(e.to_string()),
-                                }
-                            }
-                            cx.notify();
-                        })),
-                );
-            }
-            section = section.child(row);
-        }
-        section.child(
-            div()
-                .text_sm()
-                .text_color(rgb(0xb3c3d6))
-                .child(match &self.session {
-                    Some(session) => session.status,
-                    None => "Sign-in opens automatically when you connect.",
-                }),
-        )
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import .conf".into()),
+        });
+        self.editing = true;
+        cx.spawn(async move |this, cx| {
+            let result = match picker.await {
+                Ok(Ok(Some(files))) => {
+                    if let Some(path) = files.into_iter().next() {
+                        cx.background_executor()
+                            .spawn(async move { wireguard::import(&path).map(Some) })
+                            .await
+                    } else {
+                        Ok(None)
+                    }
+                }
+                Ok(Ok(None)) => Ok(None),
+                _ => Err("Could not open the file picker.".into()),
+            };
+            let _ = this.update(cx, |v, cx| {
+                v.editing = false;
+                match result {
+                    Ok(Some(name)) => {
+                        v.wg.push(name);
+                        v.wg.sort();
+                        v.error = None;
+                    }
+                    Ok(None) => {}
+                    Err(e) => v.error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
+    fn remove(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing {
+            return;
+        }
+        let (name, detail) = match &target {
+            Target::WireGuard(name) => (
+                name,
+                "This deletes the imported configuration from Keychain. Your original file is unchanged.",
+            ),
+            Target::OpenConnect(g) => (&g.address, "This removes the saved gateway from Tunrook."),
+        };
+        let prompt = window.prompt(
+            PromptLevel::Warning,
+            &format!("Remove {name}?"),
+            Some(detail),
+            &["Cancel", "Remove"],
+            cx,
+        );
+        self.editing = true;
+        cx.spawn(async move |this, cx| {
+            let remove = matches!(prompt.await, Ok(1));
+            let _ = this.update(cx, |v, cx| {
+                v.editing = false;
+                if remove && !v.session.as_ref().is_some_and(|s| s.gateway == target) {
+                    match target {
+                        Target::OpenConnect(g) => {
+                            let mut rows = v.gateways.clone();
+                            rows.retain(|p| p != &g);
+                            v.persist(rows);
+                        }
+                        Target::WireGuard(name) => match wireguard::remove(&name) {
+                            Ok(()) => {
+                                v.wg.retain(|p| p != &name);
+                                v.error = None;
+                            }
+                            Err(e) => v.error = Some(e),
+                        },
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn tunnel(&self, idx: usize, target: Target, cx: &mut Context<Self>) -> Div {
+        let active = self.session.as_ref().filter(|s| s.gateway == target);
+        let (name, protocol) = match &target {
+            Target::WireGuard(name) => (name.clone(), ""),
+            Target::OpenConnect(g) => (g.address.clone(), g.label()),
+        };
+        let dot = match active.map(|s| s.status) {
+            Some("Connected" | "Recent handshake") => GREEN,
+            Some(_) => AMBER,
+            None => IDLE,
+        };
+        let mut line = row(name, protocol.into(), dot);
+        if active.is_none() {
+            let item = target.clone();
+            line = line.child(
+                action(("remove", idx), "×", MUTED)
+                    .text_size(px(15.))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.remove(item.clone(), window, cx)
+                    })),
+            );
+        }
+        if self.session.is_none() || active.is_some() {
+            line = line.child(
+                action(
+                    ("connect", idx),
+                    if active.is_some() { "Stop" } else { "Connect" },
+                    if active.is_some() { RED } else { BLUE },
+                )
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if view.editing {
+                        return;
+                    }
+                    view.error = None;
+                    if let Some(session) = view.session.as_mut() {
+                        if session.gateway == target
+                            && let Err(e) = session.stop()
+                        {
+                            view.error = Some(e.to_string());
+                        }
+                    } else {
+                        match session::Session::start(target.clone()) {
+                            Ok(s) => view.session = Some(s),
+                            Err(e) => view.error = Some(e.to_string()),
+                        }
+                    }
+                    cx.notify();
+                })),
+            );
+        }
+        line
+    }
     fn refresh(&mut self, action: Option<Profile>, cx: &mut Context<Self>) {
         if self.loading {
             return;
@@ -236,6 +249,10 @@ impl Dashboard {
 
     fn new(cx: &mut Context<Self>) -> Self {
         let mut view = Self::default();
+        match wireguard::list() {
+            Ok(names) => view.wg = names,
+            Err(e) => view.error = Some(e),
+        }
         match openconnect::load() {
             Ok(rows) => view.gateways = rows,
             Err(_) => view.unreadable = true,
@@ -292,145 +309,215 @@ fn logo() -> std::sync::Arc<Image> {
     .clone()
 }
 
+const BG: u32 = 0x202126;
+const PANEL: u32 = 0x26272d;
+const LINE: u32 = 0x35373f;
+const HOVER: u32 = 0x373a44;
+const MUTED: u32 = 0xa7acb9;
+const IDLE: u32 = 0x686e7d;
+const BLUE: u32 = 0x96befa;
+const GREEN: u32 = 0x81d0a4;
+const AMBER: u32 = 0xe6b978;
+const RED: u32 = 0xf09b99;
+
+fn action(id: impl Into<ElementId>, label: &'static str, color: u32) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .flex()
+        .items_center()
+        .h(px(23.))
+        .px(px(6.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .text_size(px(12.))
+        .text_color(rgb(color))
+        .hover(|s| s.bg(rgb(HOVER)))
+        .active(|s| s.bg(rgb(LINE)))
+        .child(label)
+}
+fn heading(title: &'static str) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(33.))
+        .pl(px(13.))
+        .pr(px(7.))
+        .bg(rgb(PANEL))
+        .border_b_1()
+        .border_color(rgb(LINE))
+        .font_weight(FontWeight::MEDIUM)
+        .child(title)
+}
+fn row(name: String, detail: String, color: u32) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .h(px(35.))
+        .pl(px(15.))
+        .pr(px(7.))
+        .border_b_1()
+        .border_color(rgb(LINE))
+        .hover(|s| s.bg(rgb(0x2a2c33)))
+        .child(
+            div()
+                .size(px(7.))
+                .mr(px(4.))
+                .flex_none()
+                .rounded_full()
+                .bg(rgb(color)),
+        )
+        .child(div().flex_1().min_w_0().truncate().child(name))
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(rgb(MUTED))
+                .child(detail),
+        )
+}
 impl Render for Dashboard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         const SETTINGS: &str =
             "x-apple.systempreferences:com.apple.NetworkExtensionSettingsUI.NESettingsUIExtension";
-        let mut panel = div()
-            .id("panel")
-            .size_full()
+        let mut list = div()
+            .id("profiles")
+            .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
-            .bg(rgb(0x101822))
-            .text_color(rgb(0xf1f6fc))
-            .p_6()
             .child(
+                heading("WireGuard").child(
+                    action("import", "Import .conf", BLUE)
+                        .on_click(cx.listener(|v, _, _, cx| v.import(cx))),
+                ),
+            );
+        for (i, name) in self.wg.iter().enumerate() {
+            list = list.child(self.tunnel(i, Target::WireGuard(name.clone()), cx));
+        }
+        list = list.child(
+            heading("OpenConnect").child(
+                action("new", "+ Add gateway", BLUE)
+                    .when(self.unreadable || self.session.is_some(), |s| {
+                        s.opacity(0.45)
+                    })
+                    .when(!self.unreadable && self.session.is_none(), |s| {
+                        s.on_click(cx.listener(|v, _, _, cx| v.edit(cx)))
+                    }),
+            ),
+        );
+        if self.unreadable {
+            list = list.child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(img(logo()).size(px(44.)))
-                            .text_2xl()
-                            .font_weight(FontWeight::BOLD)
-                            .child("Tunrook"),
-                    )
-                    .child(
-                        div()
-                            .id("settings")
-                            .text_sm()
-                            .text_color(rgb(0x83dbc7))
-                            .cursor_pointer()
-                            .hover(|s| s.underline())
-                            .child("VPN settings")
-                            .on_click(|_, _, cx| cx.open_url(SETTINGS)),
+                    .p_2()
+                    .text_color(rgb(RED))
+                    .child("Cannot read saved gateways."),
+            );
+        }
+        if openconnect::binary().is_none() {
+            list = list.child(div().p_2().child("Install OpenConnect with Homebrew."));
+        }
+        for (i, g) in self.gateways.iter().enumerate() {
+            list = list.child(self.tunnel(i + self.wg.len(), Target::OpenConnect(g.clone()), cx));
+        }
+        list = list.child(heading("macOS VPN").child(
+            action("settings", "Settings ↗", MUTED).on_click(|_, _, cx| cx.open_url(SETTINGS)),
+        ));
+        let profiles = self.profiles.as_deref().unwrap_or_default();
+        for (i, p) in profiles.iter().enumerate() {
+            let dot = match p.state.as_str() {
+                "Connected" => GREEN,
+                "Disconnected" => IDLE,
+                _ => AMBER,
+            };
+            let mut line = row(p.name.clone(), p.state.clone(), dot);
+            if let Some((label, _)) = p.action() {
+                let profile = p.clone();
+                line = line.child(
+                    action(("system", i), label, if dot == GREEN { RED } else { BLUE }).on_click(
+                        cx.listener(move |v, _, _, cx| v.refresh(Some(profile.clone()), cx)),
                     ),
-            )
-            .child(self.connections(cx));
+                );
+            }
+            list = list.child(line);
+        }
+        if let Some(error) = self.read_error.clone() {
+            list = list.child(div().p_2().text_color(rgb(RED)).child(error));
+        }
+        let n = self.wg.len() + self.gateways.len() + profiles.len();
+        let status = self
+            .session
+            .as_ref()
+            .map(|s| s.status.to_owned())
+            .unwrap_or_else(|| {
+                let online = profiles.iter().filter(|p| p.state == "Connected").count();
+                if online > 0 {
+                    format!("{online} connected")
+                } else if n == 0 {
+                    "No profiles yet".into()
+                } else {
+                    "Disconnected".into()
+                }
+            });
+        let mut panel = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(BG))
+            .text_color(rgb(0xdcdfe6))
+            .text_size(px(13.))
+            .child(list);
         if let Some(error) = self.error.clone() {
             panel = panel.child(
                 div()
-                    .id("error")
-                    .mt_3()
-                    .text_sm()
-                    .text_color(rgb(0xffb79d))
-                    .cursor_pointer()
-                    .child(format!("{error}   Dismiss"))
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.error = None;
-                        cx.notify();
-                    })),
+                    .flex()
+                    .items_center()
+                    .px_3()
+                    .py_1()
+                    .gap_1()
+                    .text_size(px(12.))
+                    .text_color(rgb(RED))
+                    .child(div().flex_1().child(error))
+                    .child(action("dismiss", "Dismiss", MUTED).on_click(cx.listener(
+                        |v, _, _, cx| {
+                            v.error = None;
+                            cx.notify();
+                        },
+                    ))),
             );
         }
-        panel = panel.child(
+        panel.child(
             div()
-                .mt_6()
-                .mb_3()
-                .text_sm()
-                .text_color(rgb(0x9caec2))
-                .child("macOS VPN profiles"),
-        );
-        if let Some(error) = self.read_error.clone() {
-            return panel.child(div().text_color(rgb(0xffb79d)).child(error));
-        }
-        let Some(rows) = &self.profiles else {
-            return panel.child("Reading profiles…");
-        };
-        if rows.is_empty() && self.error.is_none() {
-            return panel.child("Add a profile in VPN settings to get started.");
-        }
-        for (i, p) in rows.iter().enumerate() {
-            let color = if p.state == "Connected" {
-                0x80e0ba
-            } else {
-                0xb3c3d6
-            };
-            let mut row = div()
-                .mb_2()
                 .flex()
+                .flex_none()
                 .items_center()
-                .justify_between()
-                .gap_3()
-                .rounded_lg()
-                .p_4()
-                .bg(rgb(0x1d2a39))
-                .child(
-                    div()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(p.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .mt_1()
-                                .text_sm()
-                                .text_color(rgb(color))
-                                .child(p.state.clone()),
-                        ),
-                );
-            if let Some((label, _)) = p.action() {
-                let profile = p.clone();
-                row = row.child(
-                    div()
-                        .id(("action", i))
-                        .flex_none()
-                        .rounded_md()
-                        .px_4()
-                        .py_2()
-                        .text_sm()
-                        .bg(rgb(0x83dbc7))
-                        .text_color(rgb(0x102732))
-                        .child(label)
-                        .when(!self.loading, |el| {
-                            el.cursor_pointer().hover(|s| s.bg(rgb(0xa6ecdc))).on_click(
-                                cx.listener(move |view, _, _, cx| {
-                                    view.refresh(Some(profile.clone()), cx)
-                                }),
-                            )
-                        })
-                        .when(self.loading, |el| el.opacity(0.5)),
-                );
-            }
-            panel = panel.child(row);
-        }
-        panel
+                .px(px(10.))
+                .gap_2()
+                .py(px(4.))
+                .min_h(px(27.))
+                .bg(rgb(PANEL))
+                .border_t_1()
+                .border_color(rgb(LINE))
+                .text_size(px(11.))
+                .text_color(rgb(MUTED))
+                .child(img(logo()).size(px(18.)))
+                .child(div().flex_1().child(status))
+                .child(if n == 1 {
+                    "1 profile".into()
+                } else {
+                    format!("{n} profiles")
+                }),
+        )
     }
 }
-
 fn main() {
     gpui_platform::application().run(|cx| {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
-        let bounds = Bounds::centered(None, size(px(540.), px(460.)), cx);
+        let bounds = Bounds::centered(None, size(px(390.), px(205.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(460.), px(340.))),
+                window_min_size: Some(size(px(340.), px(185.))),
                 ..Default::default()
             },
             |window, cx| {
