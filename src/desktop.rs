@@ -105,7 +105,7 @@ pub struct Desktop {
     pub settings: u32,
     ranks: HashMap<String, i32>,
     stats: Option<Stats>,
-    pub detail: Option<String>,
+    pub detail: Option<Detail>,
     traffic: VecDeque<u64>,
     last_bytes: Option<(u64, Instant)>,
     resume: Option<Target>,
@@ -572,7 +572,7 @@ impl Stats {
             total: (0, 0),
         }
     }
-    fn display(&mut self, seconds: u64, current: Option<Interfaces>) -> String {
+    fn display(&mut self, seconds: u64, current: Option<Interfaces>) -> Detail {
         let clock = format!(
             "{:02}:{:02}:{:02}",
             seconds / 3600,
@@ -588,7 +588,10 @@ impl Stats {
             );
         }
         let (Some(before), Some(current)) = (&self.before, current) else {
-            return clock;
+            return Detail {
+                clock,
+                ..Default::default()
+            };
         };
         let mut candidates = current.iter().filter(|(name, row)| {
             if before.contains_key(*name) {
@@ -601,10 +604,16 @@ impl Stats {
             }
         });
         let Some((name, row)) = candidates.next() else {
-            return clock;
+            return Detail {
+                clock,
+                ..Default::default()
+            };
         };
         if candidates.next().is_some() {
-            return clock;
+            return Detail {
+                clock,
+                ..Default::default()
+            };
         }
         if self.link.as_ref() != Some(name) {
             self.link = Some(name.clone());
@@ -616,13 +625,30 @@ impl Stats {
         summary(clock, row.ip.clone(), self.total.0, self.total.1)
     }
 }
-fn summary(clock: String, address: String, rx: u64, tx: u64) -> String {
-    let ip = if address.is_empty() {
-        String::new()
-    } else {
-        format!(" · {address}")
-    };
-    format!("{clock}{ip}   ↓ {}   ↑ {}", amount(rx), amount(tx))
+#[derive(Default)]
+pub struct Detail {
+    pub clock: String,
+    pub address: String,
+    pub traffic: Option<(String, String)>,
+}
+impl std::fmt::Display for Detail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.clock)?;
+        if !self.address.is_empty() {
+            write!(f, " · {}", self.address)?;
+        }
+        if let Some((rx, tx)) = &self.traffic {
+            write!(f, "   ↓ {rx}   ↑ {tx}")?;
+        }
+        Ok(())
+    }
+}
+fn summary(clock: String, address: String, rx: u64, tx: u64) -> Detail {
+    Detail {
+        clock,
+        address,
+        traffic: Some((amount(rx), amount(tx))),
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -764,7 +790,9 @@ mod tests {
                 ip: "10.1.1.3".into(),
             },
         );
-        let line = stats.display(3661, Some(map.clone()));
+        let detail = stats.display(3661, Some(map.clone()));
+        assert_eq!(detail.traffic.as_ref().unwrap().1, "1.2 KB");
+        let line = detail.to_string();
         assert!(line.contains("01:01:01 · 10.1.1.3") && line.contains("1.2 KB"));
         map.get_mut("utun2").unwrap().rx = 4;
         map.insert(
@@ -776,6 +804,6 @@ mod tests {
         );
         stats.display(3662, Some(map.clone()));
         assert_eq!(stats.total.0, u32::MAX as u64 + 5);
-        assert_eq!(ambiguous.display(2, Some(map)), "00:00:02");
+        assert_eq!(ambiguous.display(2, Some(map)).to_string(), "00:00:02");
     }
 }

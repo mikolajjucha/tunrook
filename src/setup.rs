@@ -16,7 +16,7 @@ fn icon(path: &'static str, color: &str) -> impl IntoElement {
         ImageFormat::Svg,
         source.into_bytes(),
     )))
-    .size(px(17.))
+    .size(px(16.))
     .flex_none()
 }
 const SHIELD: &str = "M12 2 3.5 5.5V11Q4 18 12 22Q20 18 20.5 11V5.5Z M9 12l2 2 4-5";
@@ -35,11 +35,11 @@ fn choice(
         .id(id)
         .flex()
         .items_center()
-        .gap(px(10.))
-        .mx(px(7.))
-        .px(px(9.))
+        .gap_2()
+        .mx_1()
+        .px_2()
         .h(px(34.))
-        .rounded(px(7.))
+        .rounded(px(6.))
         .cursor_pointer()
         .hover(|s| s.bg(rgb(0x2d3039)))
         .active(|s| s.bg(rgb(LINE)))
@@ -70,9 +70,9 @@ impl Dashboard {
             .flex()
             .items_center()
             .justify_between()
-            .h(px(39.))
-            .pl(px(16.))
-            .pr(px(10.))
+            .h(px(40.))
+            .pl(px(EDGE))
+            .pr(px(6.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(15.))
             .child(if forti { "FortiGate" } else { "Add a VPN" })
@@ -101,7 +101,7 @@ impl Dashboard {
             return panel
                 .child(
                     div()
-                        .px(px(16.))
+                        .px(px(EDGE))
                         .py(px(8.))
                         .text_size(px(12.))
                         .text_color(rgb(MUTED))
@@ -132,15 +132,15 @@ impl Dashboard {
         let import = div()
             .id("import-file")
             .mx(px(12.))
-            .h(px(53.))
-            .rounded(px(9.))
+            .h(px(52.))
+            .rounded(px(8.))
             .border_1()
             .border_color(rgb(0x365450))
             .bg(rgb(0x243633))
             .flex()
             .items_center()
-            .px(px(13.))
-            .gap(px(11.))
+            .px(px(EDGE))
+            .gap_2()
             .cursor_pointer()
             .hover(|s| s.bg(rgb(0x2a433f)))
             .active(|s| s.bg(rgb(0x35504b)))
@@ -184,26 +184,26 @@ impl Dashboard {
             .child(import)
             .child(
                 div()
-                    .h(px(27.))
+                    .h(px(28.))
                     .flex()
                     .items_end()
-                    .px(px(16.))
+                    .px(px(EDGE))
                     .pb(px(2.))
                     .text_size(px(11.))
                     .text_color(rgb(MUTED))
                     .child("Set up manually"),
             )
             .child(
-                choice("forti", SHIELD, "FortiGate", "FortiClient · IPsec or SSL").on_click(
-                    cx.listener(|v, _, _, cx| {
+                choice("forti", SHIELD, "FortiGate", "IPsec or SSL VPN").on_click(cx.listener(
+                    |v, _, _, cx| {
                         v.setup = Setup::Fortinet;
                         v.error = None;
                         cx.notify();
-                    }),
-                ),
+                    },
+                )),
             )
             .child(
-                choice("work", WORK, "Work VPN", "AnyConnect, GlobalProtect…")
+                choice("work", WORK, "Work VPN", "AnyConnect, GlobalProtect")
                     .on_click(cx.listener(|v, _, _, cx| v.edit(None, cx))),
             )
             .child(

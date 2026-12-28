@@ -112,7 +112,7 @@ impl Dashboard {
         if let Some(session) = &self.session {
             rows.push(Row::label(session.gateway.title()));
             if let Some(detail) = &self.desktop.detail {
-                rows.push(Row::label(detail));
+                rows.push(Row::label(detail.to_string()));
                 if let Some((rate, bars)) = self.desktop.chart() {
                     rows.push(Row {
                         bars,

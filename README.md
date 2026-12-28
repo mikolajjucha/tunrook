@@ -23,7 +23,7 @@
 > [!IMPORTANT]
 > **Test release for Apple Silicon Macs running macOS 27.2 or later.** Built and tested locally on macOS 27.3. The app is ad-hoc signed, the PKG is unsigned, and neither download is notarized by Apple. macOS may block installation. See the [release notes](https://github.com/mikolajjucha/tunrook/releases/tag/v0.7.0) for limitations.
 
-**New in 0.7.0** · [Quick Connect, timed pauses, recovery and OpenVPN MFA](docs/profiles.md#connection-recovery-in-070). Screenshots use sample data.
+**New in 0.7.0** · [Quick Connect, timed pauses, recovery and OpenVPN MFA](docs/profiles.md#connection-recovery-in-070). Screenshots show the development build with sample data.
 
 ## Quick start
 
@@ -64,7 +64,7 @@ Use **Quick Connect** in the menu bar to search profiles. When connected, the sa
 
 | Profile actions | Connection inspector |
 | --- | --- |
-| <img src="docs/images/options.png" width="390" alt="Profile menu with Edit, At launch, Wi-Fi, Recovery, Export and Remove"> | <img src="docs/images/inspect.png" width="390" alt="Active OpenVPN interface, routes, transfer counters and system DNS servers"> |
+| <img src="docs/images/options.png" width="390" alt="Profile menu with Edit, Export, Remove, At launch, Wi-Fi and Recovery"> | <img src="docs/images/inspect.png" width="390" alt="Active OpenVPN interface, routes, transfer counters and system DNS servers"> |
 | Choose **•••** to set a Wi-Fi rule or export a template without saved keys and passwords. | Choose **Inspect** while connected to see routes and system DNS, or test a TCP service. |
 
 For a work VPN that should carry only company traffic, open **OpenVPN → Network** and choose **Selected networks**. [See the example with split DNS](docs/profiles.md#networking-in-060).
@@ -102,7 +102,7 @@ Tunrook is free and open source. I’m [raising funds on Ko-fi](https://ko-fi.co
 
 ## Build from source
 
-Tunrook uses Rust, [GPUI](https://www.gpui.rs/) and AppKit. See the [development guide](docs/development.md) for prerequisites, tests and packaging instructions.
+Tunrook uses Rust, [GPUI](https://www.gpui.rs/) and AppKit. See the [development guide](docs/development.md) for prerequisites, tests and packaging instructions. The [interface guide](docs/design.md) covers layout and visual checks.
 
 ## Contributing
 

@@ -335,16 +335,22 @@ impl Dashboard {
         } else {
             protocol.into()
         };
-        let mut line = row(name, detail, dot, idx, busy);
+        let mut line =
+            row(name, detail, dot, idx, busy).when(self.session.is_none(), |s| s.h(px(32.)));
         let star = target.clone();
+        if self.options.as_ref() == Some(&target) {
+            line = line.bg(rgb(PANEL));
+        }
         let favorite = self.desktop.rank(&target) & 2 != 0;
         line = line.child(
             action(
                 ("favorite", idx),
                 if favorite { "★" } else { "☆" },
-                if favorite { AMBER } else { MUTED },
+                if favorite { AMBER } else { IDLE },
             )
-            .text_size(px(15.))
+            .w(px(TOOL))
+            .px_0()
+            .text_size(px(16.))
             .on_click(cx.listener(move |v, _, _, cx| {
                 v.desktop.update(&star, 1);
                 cx.notify();
@@ -357,11 +363,13 @@ impl Dashboard {
                     ("options", idx),
                     "•••",
                     if self.options.as_ref() == Some(&target) {
-                        BLUE
+                        ACCENT
                     } else {
                         MUTED
                     },
                 )
+                .w(px(TOOL))
+                .px_0()
                 .on_click(cx.listener(move |v, _, _, cx| {
                     v.show_options(item.clone(), cx);
                 })),
@@ -372,7 +380,7 @@ impl Dashboard {
                 action(
                     ("connect", idx),
                     if active.is_some() { "Stop" } else { "Connect" },
-                    if active.is_some() { RED } else { BLUE },
+                    if active.is_some() { RED } else { ACCENT },
                 )
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.toggle(target.clone(), cx);
@@ -426,25 +434,14 @@ impl Dashboard {
         let recovery = item.clone();
         let export = item.clone();
         let startup = item.clone();
-        let controls = div()
+        let policies = div()
             .flex()
-            .flex_wrap()
-            .px_2()
-            .py_1()
-            .gap_1()
-            .items_center()
-            .bg(rgb(PANEL))
-            .child(
-                action(("edit", i), "Edit", BLUE).on_click(cx.listener(move |v, _, _, cx| {
-                    v.options = None;
-                    v.edit_existing(edit.clone(), cx);
-                })),
-            )
+            .flex_none()
             .child(
                 action(
                     ("auto", i),
                     if auto { "At launch ✓" } else { "At launch" },
-                    if auto { GREEN } else { BLUE },
+                    if auto { GREEN } else { ACCENT },
                 )
                 .on_click(cx.listener(move |v, _, _, cx| {
                     v.desktop.update(&startup, 4);
@@ -455,8 +452,12 @@ impl Dashboard {
             .child(
                 action(
                     ("wifi", i),
-                    "Wi-Fi",
-                    if self.wifi.has(&item) { GREEN } else { BLUE },
+                    if self.wifi.has(&item) {
+                        "Wi-Fi ✓"
+                    } else {
+                        "Wi-Fi"
+                    },
+                    if self.wifi.has(&item) { GREEN } else { ACCENT },
                 )
                 .on_click(cx.listener(move |v, _, _, cx| {
                     v.options = None;
@@ -466,29 +467,53 @@ impl Dashboard {
             .child(
                 action(
                     ("recovery", i),
-                    "Recovery",
+                    if self.recovery.has(&item) {
+                        "Recovery ✓"
+                    } else {
+                        "Recovery"
+                    },
                     if self.recovery.has(&item) {
                         GREEN
                     } else {
-                        BLUE
+                        ACCENT
                     },
                 )
                 .on_click(cx.listener(move |v, _, _, cx| {
                     v.options = None;
                     v.recovery_editor(recovery.clone(), cx);
                 })),
-            )
-            .child(action(("export", i), "Export", BLUE).on_click(cx.listener(
-                move |v, _, _, cx| {
+            );
+        let actions = div()
+            .flex()
+            .flex_none()
+            .child(
+                action(("edit", i), "Edit", ACCENT).on_click(cx.listener(move |v, _, _, cx| {
                     v.options = None;
-                    v.export_template(export.clone(), cx);
-                },
-            )))
-            .child(div().flex_1())
+                    v.edit_existing(edit.clone(), cx);
+                })),
+            )
+            .child(
+                action(("export", i), "Export", ACCENT).on_click(cx.listener(
+                    move |v, _, _, cx| {
+                        v.options = None;
+                        v.export_template(export.clone(), cx);
+                    },
+                )),
+            )
             .child(remove_button(i).on_click(cx.listener(move |v, _, _, cx| {
                 v.options = None;
                 v.remove(item.clone(), cx);
             })));
+
+        let controls = div()
+            .flex()
+            .flex_wrap()
+            .justify_between()
+            .px(px(6.))
+            .pb_1()
+            .bg(rgb(PANEL))
+            .child(actions)
+            .child(policies);
         unsafe extern "C" {
             fn reduce_motion() -> i32;
         }
@@ -713,34 +738,85 @@ fn logo() -> std::sync::Arc<Image> {
 }
 
 const BG: u32 = 0x202126;
-const PANEL: u32 = 0x26272d;
-const LINE: u32 = 0x35373f;
-
-const MUTED: u32 = 0xa7acb9;
-const IDLE: u32 = 0x686e7d;
-const BLUE: u32 = 0x96befa;
-const GREEN: u32 = 0x81d0a4;
-const AMBER: u32 = 0xe6b978;
-const RED: u32 = 0xf09b99;
+const PANEL: u32 = 0x26282e;
+const LINE: u32 = 0x373a42;
+const MUTED: u32 = 0xadb3bf;
+const IDLE: u32 = 0x818896;
+const ACCENT: u32 = 0x8ddacb;
+const GREEN: u32 = 0x84dfbc;
+const AMBER: u32 = 0xeac084;
+const RED: u32 = 0xffaaa6;
+const EDGE: f32 = 12.;
+const TOOL: f32 = 24.;
+const ACTIVE: u32 = 0x23312f;
 
 fn action(id: impl Into<ElementId>, label: &'static str, color: u32) -> Stateful<Div> {
+    let primary = label == "+ New VPN";
     div()
         .id(id)
         .flex_none()
         .flex()
         .items_center()
-        .h(px(23.))
+        .justify_center()
+        .h(px(TOOL))
         .px(px(6.))
         .rounded(px(5.))
-        .when(matches!(label, "Connect" | "Stop" | "+ New VPN"), |s| {
-            s.bg(rgb(color).opacity(0.09))
-        })
         .cursor_pointer()
         .text_size(px(12.))
+        .font_weight(FontWeight::NORMAL)
         .text_color(rgb(color))
-        .hover(move |s| s.bg(rgb(color).opacity(0.17)))
-        .active(move |s| s.bg(rgb(color).opacity(0.26)))
+        .when(matches!(label, "Connect" | "Stop"), |s| {
+            s.px_2().bg(rgb(color).opacity(0.10))
+        })
+        .when(primary, |s| {
+            s.px_2()
+                .bg(rgb(ACCENT))
+                .text_color(rgb(0x102c27))
+                .font_weight(FontWeight::MEDIUM)
+        })
+        .hover(move |s| {
+            s.bg(if primary {
+                rgb(0xa6e8db).opacity(1.)
+            } else {
+                rgb(color).opacity(0.16)
+            })
+        })
+        .active(move |s| {
+            s.bg(if primary {
+                rgb(0x78bdb2).opacity(1.)
+            } else {
+                rgb(color).opacity(0.24)
+            })
+        })
         .child(label)
+}
+fn metrics(info: &desktop::Detail) -> Div {
+    let cell = |label: &'static str, value: &str| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(label))
+            .child(
+                div()
+                    .truncate()
+                    .font_family("Menlo")
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(value.to_string()),
+            )
+    };
+    div()
+        .flex()
+        .items_center()
+        .px(px(EDGE))
+        .gap_2()
+        .h(px(44.))
+        .child(cell("Duration", &info.clock))
+        .when_some(info.traffic.as_ref(), |s, (rx, tx)| {
+            s.child(cell("Received", rx)).child(cell("Sent", tx))
+        })
 }
 fn switch(id: usize, on: bool) -> Stateful<Div> {
     div()
@@ -762,18 +838,28 @@ fn switch(id: usize, on: bool) -> Stateful<Div> {
                 .bg(rgb(if on { BG } else { 0xe2e4ed })),
         )
 }
+fn section_label(title: &'static str) -> Div {
+    div()
+        .px(px(EDGE))
+        .pt_2()
+        .pb_1()
+        .text_size(px(12.))
+        .text_color(rgb(MUTED))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(title)
+}
 fn heading(title: &'static str) -> Div {
     div()
         .flex()
         .items_center()
         .justify_between()
-        .h(px(33.))
-        .pl(px(13.))
-        .pr(px(7.))
+        .h(px(36.))
+        .px(px(EDGE))
+        .text_size(px(14.))
         .bg(rgb(PANEL))
         .border_b_1()
         .border_color(rgb(LINE))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .child(title)
 }
 fn indicator(color: u32, id: usize, busy: bool) -> AnyElement {
@@ -818,16 +904,22 @@ fn row(name: String, detail: String, color: u32, id: usize, busy: bool) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(5.))
-        .h(px(35.))
-        .pl(px(11.))
-        .pr(px(7.))
-        .border_b_1()
-        .border_color(rgb(LINE))
-        .hover(|s| s.bg(rgb(0x2a2c33)))
-        .when(color == GREEN, |s| s.bg(rgb(0x212d2b)))
-        .child(indicator(color, id, busy))
-        .child(div().flex_1().min_w_0().truncate().child(name))
+        .gap_1()
+        .h(px(36.))
+        .px(px(EDGE))
+        .when(color != GREEN, |s| s.hover(|s| s.bg(rgb(0x2a2c33))))
+        .when(color == GREEN, |s| s.bg(rgb(ACTIVE)))
+        .when(color != IDLE && color != MUTED, |s| {
+            s.child(indicator(color, id, busy)).gap_2()
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .when(color == GREEN, |s| s.font_weight(FontWeight::SEMIBOLD))
+                .child(name),
+        )
         .child(
             div()
                 .text_size(px(11.))
@@ -845,19 +937,35 @@ impl Render for Dashboard {
             .min_h_0()
             .overflow_y_scroll()
             .child(
-                heading("Connections").child(
-                    action("new", "+ New VPN", BLUE)
-                        .when(self.session.is_some(), |s| s.opacity(0.45))
-                        .when(self.session.is_none(), |s| {
-                            s.on_click(cx.listener(|v, _, _, cx| {
+                heading("Connections")
+                    .when(self.session.is_none(), |bar| {
+                        bar.child(action("new", "+ New VPN", ACCENT).on_click(cx.listener(
+                            |v, _, _, cx| {
                                 v.options = None;
                                 v.cancel_pending();
                                 v.setup = Setup::Choose;
                                 v.error = None;
                                 cx.notify();
-                            }))
-                        }),
-                ),
+                            },
+                        )))
+                    })
+                    .when_some(self.desktop.detail.as_ref(), |bar, info| {
+                        bar.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .px_2()
+                                .truncate()
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::NORMAL)
+                                .text_color(rgb(MUTED))
+                                .child(info.address.clone()),
+                        )
+                        .child(
+                            action("inspect", "Inspect", ACCENT)
+                                .on_click(cx.listener(|v, _, _, cx| v.inspect(cx))),
+                        )
+                    }),
             );
         if self.count() == 0 {
             list = list.child(
@@ -893,7 +1001,7 @@ impl Render for Dashboard {
                             .text_color(rgb(AMBER))
                             .child(div().flex_1().child(label))
                             .child(
-                                action("resume", "Resume now", BLUE)
+                                action("resume", "Resume now", ACCENT)
                                     .on_click(cx.listener(|v, _, _, cx| v.resume_now(cx))),
                             )
                     })
@@ -905,7 +1013,11 @@ impl Render for Dashboard {
                     ))),
             );
         }
-        for (i, t) in self.targets().into_iter().enumerate() {
+        let mut targets = self.targets();
+        if let Some(session) = &self.session {
+            targets.sort_by_key(|t| t != &session.gateway);
+        }
+        for (i, t) in targets.into_iter().enumerate() {
             let active = self.session.as_ref().is_some_and(|s| s.gateway == t);
             let context = t.clone();
             list = list.child(self.tunnel(i, t.clone(), cx).on_mouse_down(
@@ -919,7 +1031,8 @@ impl Render for Dashboard {
                 list = list.child(
                     div()
                         .px_3()
-                        .py_1()
+                        .pb_1()
+                        .bg(rgb(ACTIVE))
                         .text_size(px(11.))
                         .text_color(rgb(if health == "Service reachable" {
                             GREEN
@@ -931,20 +1044,10 @@ impl Render for Dashboard {
             }
             if active && let Some(info) = &self.desktop.detail {
                 list = list.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .bg(rgb(0x212d2b))
-                        .text_size(px(11.))
-                        .text_color(rgb(GREEN))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(div().flex_1().min_w_0().truncate().child(info.clone()))
-                        .child(
-                            action("inspect", "Inspect", BLUE)
-                                .on_click(cx.listener(|v, _, _, cx| v.inspect(cx))),
-                        ),
+                    metrics(info)
+                        .bg(rgb(ACTIVE))
+                        .border_b_1()
+                        .border_color(rgb(LINE)),
                 );
             }
         }
@@ -971,12 +1074,12 @@ impl Render for Dashboard {
                 .min_h_0()
                 .overflow_y_scroll()
                 .child(
-                    heading("Settings").child(action("done", "Done", BLUE).on_click(cx.listener(
-                        |v, _, _, cx| {
+                    heading("Settings").child(action("done", "Done", ACCENT).on_click(
+                        cx.listener(|v, _, _, cx| {
                             v.show_system = false;
                             cx.notify();
-                        },
-                    ))),
+                        }),
+                    )),
                 );
             for (bit, label) in [
                 (1, "Launch at login"),
@@ -989,7 +1092,7 @@ impl Render for Dashboard {
                 let on = self.desktop.settings & bit != 0;
                 let pending = bit == 1 && self.desktop.settings & 16 != 0;
                 let control = if pending {
-                    action(("pref", bit as usize), "Approve…", BLUE)
+                    action(("pref", bit as usize), "Approve…", ACCENT)
                 } else {
                     switch(bit as usize, on)
                 }
@@ -1018,7 +1121,7 @@ impl Render for Dashboard {
             }
             list = list
                 .child(self.update_row(cx))
-                .child(heading("Saved sign-ins"));
+                .child(section_label("Saved sign-ins"));
             if self.saved.is_empty() {
                 list = list.child(
                     div()
@@ -1064,7 +1167,7 @@ impl Render for Dashboard {
             };
             let mut section = heading("VPN helper");
             if self.session.is_none() && !label.is_empty() {
-                section = section.child(action("helper", label, BLUE).on_click(cx.listener(
+                section = section.child(action("helper", label, ACCENT).on_click(cx.listener(
                     |v, _, _, cx| {
                         if v.session.is_some() {
                             return;
@@ -1088,12 +1191,12 @@ impl Render for Dashboard {
                     .text_color(rgb(MUTED))
                     .child(hint),
             );
-            list = list.child(heading("macOS VPN")).child(
+            list = list.child(section_label("macOS VPN")).child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .h(px(38.))
+                    .h(px(36.))
                     .px_3()
                     .text_size(px(12.))
                     .child("Show system profiles in menu bar")
@@ -1134,13 +1237,16 @@ impl Render for Dashboard {
                 );
                 if let Some((label, _)) = p.action() {
                     let profile = p.clone();
-                    line =
-                        line.child(
-                            action(("system", i), label, if dot == GREEN { RED } else { BLUE })
-                                .on_click(cx.listener(move |v, _, _, cx| {
-                                    v.refresh(Some(profile.clone()), cx)
-                                })),
-                        );
+                    line = line.child(
+                        action(
+                            ("system", i),
+                            label,
+                            if dot == GREEN { RED } else { ACCENT },
+                        )
+                        .on_click(
+                            cx.listener(move |v, _, _, cx| v.refresh(Some(profile.clone()), cx)),
+                        ),
+                    );
                 }
                 list = list.child(line);
             }
@@ -1149,17 +1255,17 @@ impl Render for Dashboard {
             }
             list = list.child(
                 div().p_2().flex().child(
-                    action("open-settings", "Open System Settings ↗", BLUE)
+                    action("open-settings", "Open System Settings ↗", ACCENT)
                         .on_click(|_, _, cx| cx.open_url(SETTINGS)),
                 ),
             );
         }
-        let n = if self.show_system {
+        let n = if self.show_system && !self.activity {
             profiles.len()
         } else {
             self.count()
         };
-        let status = if self.show_system {
+        let status = if self.show_system && !self.activity {
             "Settings".to_owned()
         } else {
             self.session
@@ -1216,18 +1322,18 @@ impl Render for Dashboard {
                 .flex()
                 .flex_none()
                 .items_center()
-                .px(px(10.))
-                .gap_2()
+                .px(px(EDGE))
+                .gap_1()
                 .py(px(4.))
-                .min_h(px(27.))
+                .min_h(px(32.))
                 .bg(rgb(PANEL))
                 .border_t_1()
                 .border_color(rgb(LINE))
                 .text_size(px(11.))
                 .text_color(rgb(MUTED))
-                .child(img(logo()).size(px(18.)))
-                .child(div().flex_1().child(status))
-                .child(if self.show_system {
+                .child(img(logo()).size(px(16.)).mr_1())
+                .child(div().flex_1().min_w_0().child(status))
+                .child(if self.show_system && !self.activity {
                     if self.saved.len() == 1 {
                         "1 saved sign-in".to_owned()
                     } else {
@@ -1242,8 +1348,13 @@ impl Render for Dashboard {
                     action(
                         "activity",
                         "Activity",
-                        if self.activity { BLUE } else { MUTED },
+                        if self.activity { ACCENT } else { MUTED },
                     )
+                    .when(self.activity, |button| {
+                        button
+                            .bg(rgb(ACCENT).opacity(0.12))
+                            .font_weight(FontWeight::MEDIUM)
+                    })
                     .on_click(cx.listener(|v, _, _, cx| {
                         v.inspector.close();
                         v.activity = !v.activity;
@@ -1252,22 +1363,35 @@ impl Render for Dashboard {
                     })),
                 )
                 .child(
-                    action("settings", "⚙︎", MUTED)
-                        .text_size(px(16.))
-                        .tooltip(|_, cx| cx.new(|_| SettingsHint).into())
-                        .on_click(cx.listener(|v, _, _, cx| {
-                            v.activity = false;
-                            v.options = None;
-                            v.inspector.close();
-                            v.show_system = !v.show_system;
-                            if v.show_system {
-                                v.desktop.refresh();
-                                v.broker = unsafe { broker_status() };
-                                v.refresh_saved();
-                                v.refresh(None, cx);
-                            }
-                            cx.notify();
-                        })),
+                    action(
+                        "settings",
+                        "⚙︎",
+                        if self.show_system && !self.activity {
+                            ACCENT
+                        } else {
+                            MUTED
+                        },
+                    )
+                    .w(px(TOOL))
+                    .px_0()
+                    .text_size(px(16.))
+                    .when(self.show_system && !self.activity, |button| {
+                        button.bg(rgb(ACCENT).opacity(0.12))
+                    })
+                    .tooltip(|_, cx| cx.new(|_| SettingsHint).into())
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        v.activity = false;
+                        v.options = None;
+                        v.inspector.close();
+                        v.show_system = !v.show_system;
+                        if v.show_system {
+                            v.desktop.refresh();
+                            v.broker = unsafe { broker_status() };
+                            v.refresh_saved();
+                            v.refresh(None, cx);
+                        }
+                        cx.notify();
+                    })),
                 ),
         )
     }

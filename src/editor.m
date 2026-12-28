@@ -70,22 +70,22 @@ static NSMutableData *request;
 }
 - (void)row:(NSString *)label key:(NSString *)key control:(NSControl *)control {
     BOOL input = [control isKindOfClass:NSTextField.class];
-    CGFloat height = input ? 48 : 34;
-    self.y -= height + 6;
+    CGFloat height = input ? 46 : 32;
+    self.y -= height + 8;
     NSView *row =
         [[NSView alloc] initWithFrame:NSMakeRect(0, self.y, self.bounds.size.width, height)];
     row.autoresizingMask = NSViewWidthSizable;
     row.wantsLayer = YES;
     row.layer.backgroundColor =
         [NSColor colorWithSRGBRed:0.164 green:0.17 blue:0.202 alpha:1].CGColor;
-    row.layer.cornerRadius = 8;
+    row.layer.cornerRadius = 6;
     NSTextField *caption = [NSTextField labelWithString:label];
     caption.font = [NSFont systemFontOfSize:input ? 11 : 12 weight:NSFontWeightMedium];
     caption.textColor = [NSColor colorWithSRGBRed:0.70 green:0.73 blue:0.80 alpha:1];
     caption.frame =
-        input ? NSMakeRect(11, 26, row.bounds.size.width - 22, 16) : NSMakeRect(11, 8, 113, 18);
-    control.frame = input ? NSMakeRect(9, 4, row.bounds.size.width - 18, 21)
-                          : NSMakeRect(124, 4, row.bounds.size.width - 131, 26);
+        input ? NSMakeRect(12, 25, row.bounds.size.width - 24, 16) : NSMakeRect(12, 7, 112, 18);
+    control.frame = input ? NSMakeRect(10, 4, row.bounds.size.width - 20, 21)
+                          : NSMakeRect(124, 3, row.bounds.size.width - 132, 26);
     control.autoresizingMask = NSViewWidthSizable;
     control.accessibilityLabel = label;
     control.identifier = key;
@@ -106,7 +106,7 @@ static NSMutableData *request;
     field.delegate = self;
     field.placeholderAttributedString = [[NSAttributedString alloc]
         initWithString:hint
-            attributes:@{NSForegroundColorAttributeName : [NSColor colorWithWhite:0.58 alpha:1]}];
+            attributes:@{NSForegroundColorAttributeName : [NSColor colorWithWhite:0.65 alpha:1]}];
     field.usesSingleLineMode = YES;
     field.font = [NSFont systemFontOfSize:13];
     [self row:label key:key control:field];
@@ -155,15 +155,15 @@ static NSMutableData *request;
     clear.hidden = YES;
     clear.identifier = key;
     clear.accessibilityLabel = [@"Clear " stringByAppendingString:label];
-    clear.frame = NSMakeRect(NSMaxX(rect) + 4, 4, 27, 26);
+    clear.frame = NSMakeRect(NSMaxX(rect) + 4, 3, 27, 26);
     clear.autoresizingMask = NSViewMinXMargin;
     [pick.superview addSubview:clear];
 }
 - (void)note:(NSString *)text {
     NSTextField *hint = [NSTextField wrappingLabelWithString:text];
     hint.font = [NSFont systemFontOfSize:12];
-    hint.textColor = NSColor.secondaryLabelColor;
-    hint.frame = NSMakeRect(2, 0, self.bounds.size.width - 4, self.y - 9);
+    hint.textColor = [NSColor colorWithSRGBRed:0.68 green:0.70 blue:0.75 alpha:1];
+    hint.frame = NSMakeRect(0, 0, self.bounds.size.width, self.y - 8);
     hint.autoresizingMask = NSViewWidthSizable;
     [self.section addSubview:hint];
     self.hint = hint;
@@ -201,7 +201,7 @@ static NSMutableData *request;
     [self choice:@"Transport" key:@"transport" values:@[ @"UDP", @"TCP" ]];
     NSPopUpButton *login = [self choice:@"Sign in"
                                     key:@"login"
-                                 values:@[ @"Certificate only", @"Username and password", @"Password + MFA (static challenge)" ]];
+                                 values:@[ @"Certificate only", @"Username and password", @"Password + MFA (SCRV1)" ]];
     [login selectItemAtIndex:1];
     [self note:@"Choose the CA or a PKCS#12 bundle under Identity. Tunrook asks for credentials "
                @"when connecting."];

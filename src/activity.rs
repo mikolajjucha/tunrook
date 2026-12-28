@@ -241,7 +241,7 @@ impl Dashboard {
             .text_size(px(12.))
             .child(text)
             .child(
-                action("updates", button, BLUE).on_click(cx.listener(|v, _, _, cx| {
+                action("updates", button, ACCENT).on_click(cx.listener(|v, _, _, cx| {
                     match &v.updates {
                         Updates::Checking => return,
                         Updates::Available(tag) => {
@@ -288,7 +288,7 @@ impl Dashboard {
                                 } else {
                                     "Copy diagnostics"
                                 },
-                                BLUE,
+                                ACCENT,
                             )
                             .on_click(cx.listener(|v, _, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(
@@ -304,12 +304,14 @@ impl Dashboard {
                                 cx.notify();
                             },
                         )))
-                        .child(action("close-activity", "Done", BLUE).on_click(cx.listener(
-                            |v, _, _, cx| {
-                                v.activity = false;
-                                cx.notify();
-                            },
-                        ))),
+                        .child(
+                            action("close-activity", "Done", ACCENT).on_click(cx.listener(
+                                |v, _, _, cx| {
+                                    v.activity = false;
+                                    cx.notify();
+                                },
+                            )),
+                        ),
                 ),
             )
             .child(
@@ -319,7 +321,7 @@ impl Dashboard {
                     .text_color(rgb(MUTED))
                     .child("This run only · No names, addresses or credentials."),
             );
-        page = page.child(heading("Connection timeline"));
+        page = page.child(section_label("Connection timeline"));
         if h.events.is_empty() {
             page = page.child(
                 div()
@@ -338,7 +340,7 @@ impl Dashboard {
             {
                 AMBER
             } else if i == 0 {
-                BLUE
+                ACCENT
             } else {
                 MUTED
             };
@@ -352,6 +354,7 @@ impl Dashboard {
                         div()
                             .text_size(px(11.))
                             .text_color(rgb(MUTED))
+                            .font_family("Menlo")
                             .child(time.to_owned()),
                     )
                     .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(rgb(color)))
@@ -365,7 +368,7 @@ impl Dashboard {
             );
         }
         if !h.entries.is_empty() {
-            page = page.child(heading("Session summaries"));
+            page = page.child(section_label("Session summaries"));
         }
         for (row, cause) in &h.entries {
             page = page.child(

@@ -154,10 +154,10 @@ static void present(NSString *title, NSString *detail, NSView *body, NSView *foc
     page.frame = host.contentView.bounds;
     [host.contentView addSubview:page positioned:NSWindowAbove relativeTo:nil];
     page.heading = [NSTextField labelWithString:title];
-    page.heading.font = [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
+    page.heading.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
     page.heading.lineBreakMode = NSLineBreakByTruncatingMiddle;
     page.heading.toolTip = title;
-    page.heading.frame = NSMakeRect(pad, height - 31, width - 2 * pad, 20);
+    page.heading.frame = NSMakeRect(pad - 2, height - 32, width - 2 * pad, 20);
     page.heading.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
     [page addSubview:page.heading];
     NSRect area = NSMakeRect(pad, 48 + feedback, width - 2 * pad, height - 90 - feedback);
@@ -232,7 +232,7 @@ void present_editor(NSString *title, NSView *body, NSView *focus, BOOL (^submit)
     if (!page || page.body != body)
         return;
     page.submit = submit;
-    page.heading.font = [NSFont systemFontOfSize:16 weight:NSFontWeightSemibold];
+    page.heading.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
     page.primary.bezelColor = [NSColor colorWithSRGBRed:0.21 green:0.5 blue:0.52 alpha:1];
     for (NSView *v in page.subviews) {
         if ([v isKindOfClass:NSButton.class] && v != page.primary) {

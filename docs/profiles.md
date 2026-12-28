@@ -45,7 +45,7 @@ An exact match takes priority over an outside rule. If the name is unavailable o
 
 ### Inspect a connection
 
-Choose **Inspect** under the active profile to view the interface, counters, up to 128 matching routes and a snapshot of system DNS across all networks. Choose **Refresh** after a change. Policy-based IPsec may have no dedicated interface or route entries. **Test host** tries a TCP connection to the host and port you enter using current macOS routing. Success confirms that a service answered. It does not verify which path was used.
+While connected, choose **Inspect** to view the interface, counters, up to 128 matching routes and a snapshot of system DNS across all networks. Choose **Refresh** after a change. Policy-based IPsec may have no dedicated interface or route entries. **Test host** tries a TCP connection to the host and port you enter using current macOS routing. Success confirms that a service answered. It does not verify which path was used.
 
 ### Moving a profile
 
@@ -114,7 +114,7 @@ Already have a profile? Choose **Import configuration** (.ovpn) and select a tru
 
 ### OpenVPN MFA in 0.7.0
 
-For a server using OpenVPN static challenge (SCRV1), import a profile containing `auth-user-pass` and `static-challenge`, or select **Password + MFA (static challenge)** in the manual setup form. Enter the reusable password first, then the one-time code in the masked verification field. Only the reusable login can be remembered in Keychain. Tunrook replaces imported challenge text with a generic prompt.
+For a server using OpenVPN static challenge (SCRV1), import a profile containing `auth-user-pass` and `static-challenge`, or select **Password + MFA (SCRV1)** in the manual setup form. Enter the reusable password first, then the one-time code in the masked verification field. Only the reusable login can be remembered in Keychain. Tunrook replaces imported challenge text with a generic prompt.
 
 If your provider asks you to append a token to your password, use the standard password option and leave **Remember in Keychain** off.
 

@@ -1,4 +1,4 @@
-use crate::{BLUE, Dashboard, LINE, MUTED, action, editor, heading};
+use crate::{ACCENT, Dashboard, MUTED, action, editor, heading};
 use gpui::{prelude::*, *};
 use std::{
     net::{TcpStream, ToSocketAddrs},
@@ -183,34 +183,45 @@ impl Dashboard {
                     div()
                         .flex()
                         .child(
-                            action("test-service", "Test host", BLUE)
+                            action("test-service", "Test host", ACCENT)
                                 .on_click(cx.listener(|v, _, _, cx| v.test_host(cx))),
                         )
                         .child(
                             action("refresh-network", "Refresh", MUTED)
                                 .on_click(cx.listener(|v, _, _, cx| v.inspect(cx))),
                         )
-                        .child(action("close-network", "Done", BLUE).on_click(cx.listener(
-                            |v, _, _, cx| {
-                                v.inspector.close();
-                                cx.notify();
-                            },
-                        ))),
+                        .child(
+                            action("close-network", "Done", ACCENT).on_click(cx.listener(
+                                |v, _, _, cx| {
+                                    v.inspector.close();
+                                    cx.notify();
+                                },
+                            )),
+                        ),
                 ),
             )
             .child(
-                div().px_3().py_2().child(info.interface.clone()).child(
-                    div()
-                        .text_color(rgb(MUTED))
-                        .child(self.desktop.detail.clone().unwrap_or_default()),
+                div().px_3().pt_2().text_color(rgb(MUTED)).child(
+                    match self
+                        .desktop
+                        .detail
+                        .as_ref()
+                        .filter(|d| !d.address.is_empty())
+                    {
+                        Some(d) => format!("{} · {}", info.interface, d.address),
+                        None => info.interface.clone(),
+                    },
                 ),
-            );
+            )
+            .when_some(self.desktop.detail.as_ref(), |s, d| {
+                s.child(crate::metrics(d))
+            });
         if let Some(result) = &info.result {
             page = page.child(
                 div()
                     .px_3()
                     .py_1()
-                    .text_color(rgb(BLUE))
+                    .text_color(rgb(ACCENT))
                     .child(result.clone()),
             );
         }
@@ -218,7 +229,7 @@ impl Dashboard {
             ("Interface routes", &info.routes),
             ("System DNS · all networks", &info.dns),
         ] {
-            page = page.child(heading(title));
+            page = page.child(crate::section_label(title));
             if rows.is_empty() {
                 page = page.child(
                     div()
@@ -232,9 +243,9 @@ impl Dashboard {
                 page = page.child(
                     div()
                         .px_3()
-                        .py_1()
-                        .border_b_1()
-                        .border_color(rgb(LINE))
+                        .py(px(2.))
+                        .font_family("Menlo")
+                        .text_size(px(11.))
                         .child(row.clone()),
                 );
             }
