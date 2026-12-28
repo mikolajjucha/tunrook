@@ -3,68 +3,59 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start"><strong>Quick start</strong></a> &nbsp; · &nbsp;
+  <strong>macOS · Apple Silicon · v0.3.0 preview</strong><br>
+  OpenVPN, WireGuard, OpenConnect and IPsec in one menu bar app.
+</p>
+
+<p align="center">
+  <a href="https://github.com/mikolajjucha/tunrook/releases/download/v0.3.0/Tunrook-0.3.0-arm64.dmg"><img src="docs/images/download-dmg.svg" width="216" alt="Download DMG — recommended, 30 MB"></a>
+  &nbsp;
+  <a href="https://github.com/mikolajjucha/tunrook/releases/download/v0.3.0/Tunrook-0.3.0-arm64.pkg"><img src="docs/images/download-pkg.svg" width="216" alt="Download PKG — optional helper, 26 MB"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/mikolajjucha/tunrook/releases/tag/v0.3.0">Release notes</a> &nbsp; · &nbsp;
+  <a href="https://github.com/mikolajjucha/tunrook/releases/download/v0.3.0/SHA256SUMS">SHA-256 checksums</a> &nbsp; · &nbsp;
   <a href="docs/profiles.md">Profile guide</a> &nbsp; · &nbsp;
-  <a href="docs/development.md">Build &amp; test</a> &nbsp; · &nbsp;
-  <a href="LICENSE">MIT license</a> &nbsp; · &nbsp;
   <a href="https://ko-fi.com/mikolajjucha/goal?g=0">Support on Ko-fi</a>
 </p>
 
-**Tunrook** puts your VPN profiles in one small macOS window. Import a tunnel, add a work gateway or use a VPN already configured on your Mac. Once set up, you can switch connections from the menu bar.
-
-Built with Rust, [GPUI](https://www.gpui.rs/) and AppKit. Bring your own VPN server or provider account.
-
-> [!NOTE]
-> Tunrook is a development build. Real-world gateway compatibility, routing and DNS still need testing. Use trusted configurations and review routes before connecting.
-
-## Pick a connection
-
-| Connection | Get started | Highlights |
-| --- | --- | --- |
-| [IPsec / IKEv2](docs/profiles.md#ipsec) | **FortiGate → IPsec VPN** | Pre-shared key, EAP username and password, optional IPv4 subnet |
-| [WireGuard](docs/profiles.md#wireguard) | **WireGuard** or **Import configuration** (.conf) | Multiple peers, split routes, IPv6 and handshake status |
-| [OpenVPN](docs/profiles.md#openvpn) | **OpenVPN** or **Import configuration** (.ovpn) | PEM and PKCS#12, encrypted keys and [split DNS](docs/profiles.md#dns) |
-| [OpenConnect](docs/profiles.md#openconnect) | **Work VPN** | Passwords, MFA and browser sign-in on supported gateways |
-| [macOS VPN](docs/profiles.md#system-vpn) | Use the gear icon | Start and stop existing system services |
-
-For **FortiGate**, choose **SSL VPN** to connect with OpenConnect. **IPsec VPN** uses strongSwan directly. Neither path requires FortiClient.
-
-Other work VPNs include AnyConnect, GlobalProtect, Pulse Secure, Juniper, F5 and Array. Sign-in options depend on the gateway and installed client.
+> [!IMPORTANT]
+> **Test release for Apple Silicon Macs running macOS 27.2 or later.** Built and tested locally on macOS 27.3. The app is ad-hoc signed, the PKG is unsigned, and neither download is notarized by Apple. macOS may block installation. See the [release notes](https://github.com/mikolajjucha/tunrook/releases/tag/v0.3.0) for limitations.
 
 ## Quick start
 
-**Local test builds for Apple Silicon** include all four engines. Pick one installation method.
+**Choose one installer.** Both include all four VPN engines. You’ll need a VPN server or provider account of your own.
 
-- **DMG** — drag Tunrook into Applications. Approve each tunnel in macOS.
-- **PKG** — install the administrator-owned app in Applications, then choose **⚙ → VPN helper → Enable**. Approve it in System Settings if prompted. This optional helper is experimental. If macOS refuses registration, leave it disabled and approve connections individually.
+- **DMG — recommended.** Open the disk image, drag Tunrook into Applications and launch it from there. macOS asks for administrator approval each time you connect.
+- **PKG — experimental helper.** Run the installer, then open **⚙ → VPN helper → Enable** in Tunrook. Approve the helper in System Settings if prompted. It’s designed to avoid repeated administrator prompts. If registration fails, leave it disabled and approve connections individually.
 
-Quit any running copy before switching versions. Disable the helper before replacing or removing the app.
+Quit Tunrook before switching versions. If you enabled the helper, disable it before replacing or removing the app.
 
-### Build from source
+## Your first connection
 
-For a local build, install Xcode, stable Rust and Homebrew on the build Mac. The app includes the VPN engines, so the destination Mac does not need Homebrew. Use a matching architecture and macOS version.
+<img align="right" src="docs/images/setup.png" width="340" alt="Add a VPN with file import and manual setup options">
 
-```sh
-brew install openconnect openvpn wireguard-tools wireguard-go bash strongswan
-./bundle.sh
-open target/0.3.0/Tunrook.app
-./packaging/dmg.sh 0.3.0
-./packaging/pkg.sh
-```
+1. Click **+ New VPN**. Drop a trusted `.ovpn` or `.conf` file onto **Import configuration** or choose a setup option below.
+2. Select **Connect**. Enter your credentials and any verification code when prompted. Use **⌘V** to paste or **Esc** to cancel.
+3. Press **⌘W** to hide the window. Click the rook in the menu bar to check your connection, stop it or start another one.
 
-This is a local test build with an ad-hoc signature. It has no Developer ID signature or Apple notarization. macOS may block downloaded copies. Only run builds you trust. See the [development guide](docs/development.md) before redistribution.
-
-## From the menu bar
-
-<img align="right" src="docs/images/setup.png" width="365" alt="New VPN offers FortiClient, other work VPNs, WireGuard, OpenVPN and file import">
-
-1. Choose **+ New VPN**. Drop a `.ovpn` or `.conf` file onto **Import configuration**, click to browse, or select a manual setup option.
-2. Choose **Connect**. If the gateway asks for credentials or an MFA code, enter them in the same window. **⌘V** pastes and **Esc** cancels.
-3. Press **⌘W** to hide the dashboard. Click the rook in the menu bar to see status, stop a tunnel or start another one.
-
-**⌘Q** quits Tunrook and requests shutdown of its managed tunnel. macOS VPN services run independently.
+**⌘Q** quits Tunrook and requests shutdown of its managed tunnel. System VPN services run independently.
 
 <br clear="right">
+
+## Which profile should I choose?
+
+| What you have | Choose in Tunrook | Setup guide |
+| --- | --- | --- |
+| OpenVPN `.ovpn` file | **Import configuration** | [Certificates, PKCS#12 and split DNS](docs/profiles.md#openvpn) |
+| WireGuard `.conf` file | **Import configuration** | [Peers, routes and IPv6](docs/profiles.md#wireguard) |
+| FortiClient instructions with IKEv2, a pre-shared key and EAP | **FortiGate → IPsec VPN** | [IPsec with strongSwan](docs/profiles.md#ipsec) |
+| FortiGate SSL VPN address and port | **FortiGate → SSL VPN** | [OpenConnect](docs/profiles.md#openconnect) |
+| AnyConnect, GlobalProtect, Pulse Secure, Juniper, F5 or Array | **Work VPN** | [Gateway, MFA and browser sign-in](docs/profiles.md#openconnect) |
+| A VPN already set up in macOS | **⚙ → macOS VPN** | [System profiles](docs/profiles.md#system-vpn) |
+
+You can also configure **OpenVPN** or **WireGuard** manually. Both FortiGate options work without installing FortiClient. Gateway compatibility and sign-in methods vary.
 
 ## Where your data goes
 
@@ -80,8 +71,12 @@ See the [profile guide](docs/profiles.md) for certificate paths, temporary files
 
 Tunrook is free and open source. I’m [raising funds on Ko-fi](https://ko-fi.com/mikolajjucha/goal?g=0) for one year of Apple Developer Program membership so I can sign and notarize macOS releases and make installation easier.
 
+## Build from source
+
+Tunrook uses Rust, [GPUI](https://www.gpui.rs/) and AppKit. See the [development guide](docs/development.md) for prerequisites, tests and packaging instructions.
+
 ## Contributing
 
-Start with the [development guide](docs/development.md). When [reporting a problem](https://github.com/mikolajjucha/tunrook/issues), include your macOS version, VPN client version and steps to reproduce it. Use synthetic profiles and remove credentials, keys, cookies and private hostnames.
+When [reporting a problem](https://github.com/mikolajjucha/tunrook/issues), include your macOS version, VPN client version and steps to reproduce it. Use synthetic profiles and remove credentials, keys, cookies and private hostnames.
 
-[MIT](LICENSE)
+Tunrook is [MIT licensed](LICENSE). Bundled dependencies retain their own licenses. [Third-party sources and notices](https://github.com/mikolajjucha/tunrook/releases/download/v0.3.0/Tunrook-0.3.0-third-party-sources.tar.gz) are included with the release.

@@ -11,9 +11,10 @@ cargo build --locked --bins
 cargo run --locked
 ```
 
-For a local, ad-hoc signed bundle, install all engines listed in the README first. Then run:
+To build a local, ad-hoc signed app with all four VPN engines, run from the repository root:
 
 ```sh
+brew install openconnect openvpn wireguard-tools wireguard-go bash strongswan
 ./bundle.sh
 open target/0.3.0/Tunrook.app
 ```
