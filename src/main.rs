@@ -31,6 +31,23 @@ struct Dashboard {
     queued_system: Option<Profile>,
 }
 
+async fn page_result(cx: &AsyncApp) -> String {
+    unsafe extern "C" {
+        fn poll_form() -> *const std::ffi::c_char;
+    }
+    loop {
+        cx.background_executor()
+            .timer(Duration::from_millis(60))
+            .await;
+        let ptr = unsafe { poll_form() };
+        if !ptr.is_null() {
+            return unsafe { std::ffi::CStr::from_ptr(ptr) }
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
+}
+
 impl Dashboard {
     fn edit(&mut self, cx: &mut Context<Self>) {
         if self.session.is_some() {
@@ -42,22 +59,10 @@ impl Dashboard {
         self.editing = true;
         unsafe extern "C" {
             fn show_form();
-            fn poll_form() -> *const std::ffi::c_char;
         }
-        // GPUI foreground tasks run on the AppKit thread. Copy before the next sheet.
-        unsafe { show_form() };
         cx.spawn(async move |this, cx| {
-            let result = loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(100))
-                    .await;
-                let ptr = unsafe { poll_form() };
-                if !ptr.is_null() {
-                    break openconnect::parse_form(
-                        &unsafe { std::ffi::CStr::from_ptr(ptr) }.to_string_lossy(),
-                    );
-                }
-            };
+            unsafe { show_form() };
+            let result = openconnect::parse_form(&page_result(cx).await);
             let _ = this.update(cx, |view, cx| {
                 view.editing = false;
                 match result {
@@ -69,7 +74,6 @@ impl Dashboard {
                     Err(e) => view.error = Some(e),
                     _ => {}
                 }
-                cx.activate(true);
                 cx.notify();
             });
         })
@@ -134,27 +138,24 @@ impl Dashboard {
         .detach();
     }
 
-    fn remove(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing {
+    fn remove(&mut self, target: Target, cx: &mut Context<Self>) {
+        if self.editing || self.session.as_ref().is_some_and(|s| s.gateway == target) {
             return;
         }
-        let (name, detail) = match &target {
-            Target::Imported(_, name) => (
-                name,
-                "This deletes the imported configuration from Keychain. Your original file is unchanged.",
-            ),
-            Target::OpenConnect(g) => (&g.address, "This removes the saved gateway from Tunrook."),
+        let (name, imported) = match &target {
+            Target::Imported(_, name) => (name, true),
+            Target::OpenConnect(g) => (&g.address, false),
         };
-        let prompt = window.prompt(
-            PromptLevel::Warning,
-            &format!("Remove {name}?"),
-            Some(detail),
-            &["Cancel", "Remove"],
-            cx,
-        );
+        let Ok(name) = std::ffi::CString::new(name.as_str()) else {
+            return;
+        };
         self.editing = true;
         cx.spawn(async move |this, cx| {
-            let remove = matches!(prompt.await, Ok(1));
+            unsafe extern "C" {
+                fn show_remove(name: *const std::ffi::c_char, imported: i32);
+            }
+            unsafe { show_remove(name.as_ptr(), imported.into()) };
+            let remove = page_result(cx).await == "yes";
             let _ = this.update(cx, |v, cx| {
                 v.editing = false;
                 if remove && !v.session.as_ref().is_some_and(|s| s.gateway == target) {
@@ -195,9 +196,10 @@ impl Dashboard {
         let mut line = row(name, protocol.into(), dot);
         if active.is_none() {
             let item = target.clone();
-            line = line.child(remove_button(idx).on_click(
-                cx.listener(move |view, _, window, cx| view.remove(item.clone(), window, cx)),
-            ));
+            line = line.child(
+                remove_button(idx)
+                    .on_click(cx.listener(move |view, _, _, cx| view.remove(item.clone(), cx))),
+            );
         }
         if self.session.is_none() || active.is_some() {
             line = line.child(
@@ -597,6 +599,7 @@ fn main() {
             },
             |window, cx| {
                 window.set_window_title("Tunrook");
+                menu::install(window);
                 window.on_window_should_close(cx, |_, _| {
                     menu::hide();
                     false
@@ -605,7 +608,6 @@ fn main() {
             },
         )
         .detach_and_log_err(cx);
-        menu::install();
         cx.activate(true);
     });
 }

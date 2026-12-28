@@ -4,9 +4,13 @@ A desktop VPN client for macOS built in Rust with [GPUI](https://www.gpui.rs/).
 
 ## Menu bar
 
-Launch Tunrook once, then close the window with the red button or **⌘W**. The rook stays in the macOS menu bar. Choose a saved WireGuard, OpenVPN, OpenConnect or macOS VPN profile to connect or disconnect. A check inside the rook indicates an active connection. The menu shows progress and errors. Login and MFA prompts can appear on their own while the dashboard is hidden.
+Launch Tunrook once, then close the window with the red button or **⌘W**. The rook stays in the macOS menu bar. Choose a saved WireGuard, OpenVPN, OpenConnect or macOS VPN profile to connect or disconnect. A check inside the rook indicates an active connection. The menu shows progress and errors. If sign-in is required, Tunrook reopens the same window and replaces the profile list with the form.
 
 Click **Open Tunrook** or the Dock icon to bring the dashboard back. **Quit Tunrook** (**⌘Q**) exits the app and requests shutdown of its managed tunnel. System VPN services remain under macOS control.
+
+## Forms
+
+The gateway editor, sign-in, MFA, removal confirmation and embedded SSO share the dashboard window. Use **⌘V** to paste, **⌘A** to select all, and **Esc** to cancel a form. Passwords and verification codes stay masked. macOS still handles file selection and administrator authorization. External browser SSO opens in the default browser.
 
 ## What works today
 
@@ -28,7 +32,7 @@ tls-auth ta.key 1
 - Keep files in the profile directory or its subdirectories. Quote names containing spaces. Absolute paths must stay inside the profile directory. Symlinks and `..` are rejected.
 - Use PEM certificates and keys, or `pkcs12 client.p12` in place of the certificate/key pair. External `tls-crypt` and `tls-crypt-v2` keys are supported too.
 - Tunrook embeds the files during import, before requesting administrator access. The combined profile must fit in 256 KB. Originals are untouched. Remove and reimport to pick up renewed certificates.
-- **Connect** requests macOS authorization. A helper checks the self-contained profile again and passes it to Homebrew OpenVPN via stdin. OpenVPN verifies certificate contents and the server role. For `auth-user-pass` without a filename or an encrypted private key, enter credentials in the native sheet. Login credentials are not saved.
+- **Connect** requests macOS authorization. A helper checks the self-contained profile again and passes it to Homebrew OpenVPN via stdin. OpenVPN verifies certificate contents and the server role. For `auth-user-pass` without a filename or an encrypted private key, enter credentials in the Tunrook window. Login credentials are not saved.
 - Credential files, TAP, custom scripts, plugins and unrecognized directives are rejected. Separate MFA challenges and OpenVPN browser login are unsupported.
 
 #### DNS
@@ -68,12 +72,12 @@ Tunrook runs one managed tunnel at a time. System VPN profiles remain independen
 
 Install the Homebrew client with `brew install openconnect`. Choose **+ Add gateway**, enter a gateway such as `vpn.example.com:8443/group`, select a [protocol](https://www.infradead.org/openconnect/protocols.html) and save. Options include AnyConnect, GlobalProtect, Fortinet, Pulse, Juniper, F5 and Array. Availability and login methods depend on the installed client and gateway.
 
-**Connect** asks the gateway for its sign-in form using libopenconnect. Enter your username, password and any follow-up verification codes in the macOS sheet. Select a group when the gateway offers one. Hardware token configuration and certificate enrollment are not implemented. Untrusted gateway certificates are rejected.
+**Connect** asks the gateway for its sign-in form using libopenconnect. Enter your username, password and any follow-up verification codes in the Tunrook window. Select a group when the gateway offers one. Hardware token configuration and certificate enrollment are not implemented. Untrusted gateway certificates are rejected.
 
 **Browser sign-in** starts automatically when requested by the gateway. No profile migration or manual token entry is needed.
 
 - AnyConnect external SSO opens your default browser. OpenConnect receives the redirect on its local listener. Closing the tab alone does not cancel the attempt. Choose **Stop** in Tunrook.
-- GlobalProtect SAML and embedded AnyConnect SSO open a separate, temporary WebKit window. Check the hostname in the title bar. Closing the window cancels sign-in. Providers that require an external browser may reject embedded sign-in.
+- GlobalProtect SAML and embedded AnyConnect SSO use an isolated WebKit view inside Tunrook. Check the hostname in the page header. Closing the window cancels sign-in. Providers that require an external browser may reject embedded sign-in.
 - The browser step times out after five minutes. Browser SSO availability depends on the gateway, identity provider and OpenConnect build. Other protocols keep their existing form-based flow.
 
 After sign-in, macOS asks for authorization to start the tunnel helper. **Stop** and quitting the app request disconnection. Only one managed tunnel can run at a time.
@@ -110,14 +114,14 @@ open target/Tunrook.app
 
 `cargo test --locked` uses synthetic service rows. To also read the local VPN service list, check the installed OpenConnect binary and test Homebrew OpenVPN 2.7+ against a loopback address up to the login prompt and round-trip temporary synthetic Keychain items, run `cargo test --locked -- --include-ignored`. The optional tests also generate disposable PEM and PKCS#12 files and exercise the DNS hook on a null device. Neither command establishes a VPN tunnel or changes macOS DNS.
 
-To test the AppKit login sheet and the tunnel supervisor with synthetic input, run:
+To test the inline AppKit forms and the tunnel supervisor with synthetic input, run:
 
 ```sh
 ./tests/native.sh
 python3 tests/tunnel.py
 ```
 
-The native DNS test intercepts the Dynamic Store write. The other native tests use dummy form values, a stub browser launcher, synthetic GlobalProtect responses and an isolated WebKit window with local HTML. They do not authenticate with a real identity provider. The supervisor test replaces OpenConnect with a local child process. Neither requires administrator privileges. Regenerate the icon with `./scripts/icon.sh`.
+The native DNS test intercepts the Dynamic Store write. The other native tests use dummy form values, a stub browser launcher, synthetic GlobalProtect responses and an isolated inline WebKit view with local HTML. They do not authenticate with a real identity provider. The supervisor test replaces OpenConnect with a local child process. Neither requires administrator privileges. Regenerate the icon with `./scripts/icon.sh`.
 
 Please use synthetic profiles in issues and tests.
 

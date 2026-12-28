@@ -3,16 +3,24 @@ use gpui::Context;
 use serde::Serialize;
 
 unsafe extern "C" {
-    fn tunrook_install(bytes: *const u8, len: usize);
+    fn tunrook_install(view: *mut std::ffi::c_void, bytes: *const u8, len: usize);
     fn tunrook_poll() -> isize;
     fn tunrook_update(bytes: *const u8, len: usize, state: i32) -> bool;
     fn cancel_login();
     fn tunrook_hide();
     fn tunrook_show();
 }
-pub fn install() {
+pub fn install(window: &gpui::Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window)
+        .expect("native window")
+        .as_raw()
+    else {
+        unreachable!()
+    };
+    // Synchronous on the main thread. AppKit retains ownership of the view.
     let icon = include_bytes!("../assets/Tunrook.icns");
-    unsafe { tunrook_install(icon.as_ptr(), icon.len()) }
+    unsafe { tunrook_install(handle.ns_view.as_ptr(), icon.as_ptr(), icon.len()) }
 }
 pub fn cancel_prompt() {
     unsafe { cancel_login() }

@@ -13,7 +13,7 @@ int main(void) {
         window.title = @"Tunrook";
         [window makeKeyAndOrderFront:nil];
         NSData *bytes = [NSData dataWithContentsOfFile:@"assets/Tunrook.icns"];
-        tunrook_install(bytes.bytes, bytes.length);
+        tunrook_install((__bridge void *)window.contentView,bytes.bytes, bytes.length);
         assert(dashboard == window);
         assert(app.applicationIconImage.valid && !app.applicationIconImage.template);
         NSBitmapImageRep *rep =

@@ -68,8 +68,7 @@ static int challenge(void *data, struct oc_auth_form *form) {
           dispatch_semaphore_signal(done);
           return;
       }
-      NSAlert *alert = [NSAlert new];
-      alert.messageText =
+      NSString *title =
           [@"Sign in to " stringByAppendingString:text(openconnect_get_dnsname(login->vpn))];
       NSMutableArray *lines = [NSMutableArray array];
       for (NSString *s in @[ text(form->error), text(form->banner), text(form->message) ]) {
@@ -77,10 +76,8 @@ static int challenge(void *data, struct oc_auth_form *form) {
               [lines addObject:s];
       }
       NSString *info = [lines componentsJoinedByString:@"\n"];
-      alert.informativeText =
+      NSString *detail =
           info.length > 500 ? [[info substringToIndex:500] stringByAppendingString:@"…"] : info;
-      [alert addButtonWithTitle:@"Continue"];
-      [alert addButtonWithTitle:@"Cancel"];
       NSMutableArray<NSControl *> *controls = [NSMutableArray array];
       NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 336, count * 62)];
       for (struct oc_form_opt *o = form->opts; o; o = o->next) {
@@ -129,18 +126,8 @@ static int challenge(void *data, struct oc_auth_form *form) {
           [controls addObject:control];
           [box addSubview:control];
       }
-      if (count > 5) {
-          NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 356, 310)];
-          scroll.hasVerticalScroller = YES;
-          scroll.documentView = box;
-          [box scrollPoint:NSMakePoint(0, count * 62 - 310)];
-          alert.accessoryView = scroll;
-      } else if (count) {
-          alert.accessoryView = box;
-      }
-      alert.window.initialFirstResponder = controls.firstObject;
-      present_login(alert, ^(NSModalResponse response) {
-        if (response == NSAlertFirstButtonReturn) {
+      present_page(title, detail, box, controls.firstObject, @"Continue", ^(BOOL accepted) {
+        if (accepted) {
             answer = OC_FORM_RESULT_OK;
             int index = 0;
             for (struct oc_form_opt *o = form->opts; o; o = o->next) {

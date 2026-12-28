@@ -1,3 +1,4 @@
+#import "login.h"
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
 #import "sso.h"
@@ -85,9 +86,8 @@ static int consumeResponse(Login *login, NSURL *url, NSDictionary *headers,
     return rc;
 }
 
-@interface SSOView : NSObject <WKNavigationDelegate, NSWindowDelegate>
+@interface SSOView : NSObject <WKNavigationDelegate>
 @property(nonatomic) Login *login;
-@property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) WKWebView *web;
 @property(nonatomic, strong) NSTimer *timer;
 @property(nonatomic, strong) dispatch_semaphore_t done;
@@ -105,18 +105,10 @@ static int consumeResponse(Login *login, NSURL *url, NSDictionary *headers,
     [self.timer invalidate];
     self.web.navigationDelegate = nil;
     [self.web stopLoading];
-    self.window.delegate = nil;
-    [self.window close];
-    self.window = nil;
+    if (self.web) dismiss_page(self.web);
     self.web = nil;
     self.timer = nil;
-    [NSApp activateIgnoringOtherApps:YES];
     dispatch_semaphore_signal(self.done);
-}
-- (void)windowWillClose:(NSNotification *)note {
-    (void)note;
-    self.window = nil;
-    [self finish:1];
 }
 - (void)start:(NSString *)uri {
     if (interrupted(self.login)) {
@@ -134,25 +126,17 @@ static int consumeResponse(Login *login, NSURL *url, NSDictionary *headers,
         [self finish:6];
         return;
     }
-    self.window =
-        [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 760, 640)
-                                    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                                              NSWindowStyleMaskResizable
-                                      backing:NSBackingStoreBuffered
-                                        defer:NO];
-    self.window.releasedWhenClosed = NO;
-    self.window.delegate = self;
-    self.window.title = @"Tunrook · Single sign-on";
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
-    self.web = [[WKWebView alloc] initWithFrame:self.window.contentView.bounds
-                                  configuration:config];
+    self.web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 760, 550) configuration:config];
     self.web.navigationDelegate = self;
-    self.window.contentView = self.web;
-    [self.window center];
-    [self.window makeKeyAndOrderFront:nil];
-    [NSApp activateIgnoringOtherApps:YES];
     __weak SSOView *weakSelf = self;
+    present_page(@"Single sign-on", nil, self.web, self.web, nil, ^(BOOL accepted) {
+      (void)accepted;
+      [weakSelf finish:1];
+    });
+    if (!self.login)
+        return;
     self.timer = [NSTimer scheduledTimerWithTimeInterval:0.25
                                                  repeats:YES
                                                    block:^(NSTimer *timer) {
@@ -218,8 +202,7 @@ static int consumeResponse(Login *login, NSURL *url, NSDictionary *headers,
 }
 - (void)webView:(WKWebView *)web didCommitNavigation:(WKNavigation *)navigation {
     (void)navigation;
-    self.window.title = web.URL.host ? [@"Tunrook · " stringByAppendingString:web.URL.host]
-                                     : @"Tunrook · Single sign-on";
+    page_title(web,web.URL.host ? [@"Single sign-on · " stringByAppendingString:web.URL.host] : @"Single sign-on");
 }
 - (void)webView:(WKWebView *)web
     didFailNavigation:(WKNavigation *)navigation

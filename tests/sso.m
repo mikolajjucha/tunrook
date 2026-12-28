@@ -51,21 +51,26 @@ static void testView(void) {
     assert(consumeResponse(&login, gateway, @{}, @[]) == -EAGAIN);
     assert(consumeResponse(&login, gateway, response, @[]) == 0);
 
-    // A real, isolated WebKit window loads a local POST bootstrap, then Stop closes it.
+    // An inline WebKit page loads a local POST bootstrap, then Stop closes it.
     int stop = fds[1];
     dispatch_async(dispatch_get_main_queue(), ^{
       [NSTimer
           scheduledTimerWithTimeInterval:0.1
                                  repeats:YES
                                    block:^(NSTimer *timer) {
-                                     for (NSWindow *window in NSApp.windows) {
-                                         if (![window.contentView isKindOfClass:WKWebView.class])
-                                             continue;
-                                         WKWebView *web = (WKWebView *)window.contentView;
-                                         assert(!web.configuration.websiteDataStore.isPersistent);
-                                         if ([web.title isEqualToString:@"Mock login"]) {
-                                             [timer invalidate];
-                                             shutdown(stop, SHUT_WR);
+                                     NSWindow *window =
+                                         NSApp.mainWindow ?: NSApp.windows.firstObject;
+                                     for (NSView *page in window.contentView.subviews) {
+                                         for (NSView *view in page.subviews) {
+                                             if (![view isKindOfClass:WKWebView.class])
+                                                 continue;
+                                             WKWebView *web = (WKWebView *)view;
+                                             assert(
+                                                 !web.configuration.websiteDataStore.isPersistent);
+                                             if ([web.title isEqualToString:@"Mock login"]) {
+                                                 [timer invalidate];
+                                                 shutdown(stop, SHUT_WR);
+                                             }
                                          }
                                      }
                                    }];
@@ -86,6 +91,12 @@ int main(void) {
         NSApplication *app = NSApplication.sharedApplication;
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [app finishLaunching];
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 390, 205)
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        set_form_window(window);
+        [window makeKeyAndOrderFront:nil];
         assert(!openconnect_init_ssl());
         testLaunch();
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{

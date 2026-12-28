@@ -158,7 +158,7 @@ pub fn connect(
     let mut raw = std::ptr::null_mut();
     let _ = tx.send("Signing in · waiting for the VPN gateway…");
     // All libopenconnect state stays on this thread. AppKit only borrows a form
-    // while the synchronous callback waits for the sheet to finish.
+    // while the synchronous callback waits for inline sign-in to finish.
     let result = unsafe {
         authenticate(
             protocol.as_ptr(),

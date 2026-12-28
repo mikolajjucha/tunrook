@@ -1,19 +1,29 @@
 // Local AppKit integration test. No server, real credentials or administrator access.
 #import "../src/auth.m"
-#include <assert.h>
 #import "../src/form.m"
+#include <assert.h>
 
 static int stage;
-static void check_sheet(NSWindow *parent) {
-    NSWindow *sheet = parent.attachedSheet;
-    if (!sheet) for (NSWindow *w in NSApp.windows) {
-        if (w != parent && w.visible && w.canBecomeKeyWindow) { sheet=w;break; }
-    }
-    if (sheet == parent) return;
-    if (!sheet || !sheet.isVisible)
+// Exercise the native editor with an isolated clipboard, leaving the user's
+// general pasteboard untouched.
+static void paste_fixture(NSTextField *field, NSString *value) {
+    assert([field.window makeFirstResponder:field]);
+    NSTextView *editor = (NSTextView *)field.currentEditor;
+    assert(editor && [editor respondsToSelector:@selector(paste:)]);
+    NSPasteboard *test = [NSPasteboard pasteboardWithUniqueName];
+    assert([test setString:value forType:NSPasteboardTypeString]);
+    [editor selectAll:nil];
+    assert([editor readSelectionFromPasteboard:test type:NSPasteboardTypeString]);
+    assert([editor.string isEqualToString:value]);
+    [test releaseGlobally];
+}
+
+static void check_page(NSWindow *parent) {
+    assert(!parent.attachedSheet);
+    if (!parent.visible)
         return;
     NSMutableArray *fields = [NSMutableArray array];
-    NSMutableArray *views = [NSMutableArray arrayWithObject:sheet.contentView];
+    NSMutableArray *views = [NSMutableArray arrayWithObject:parent.contentView];
     NSButton *submit = nil;
     while (views.count) {
         NSView *view = views.firstObject;
@@ -31,11 +41,11 @@ static void check_sheet(NSWindow *parent) {
         assert(fields.count == 2);
         assert(![fields[0] isKindOfClass:NSSecureTextField.class]);
         assert([fields[1] isKindOfClass:NSSecureTextField.class]);
-        [fields[0] setStringValue:@"example-user"];
-        [fields[1] setStringValue:@"dummy-value"];
+        paste_fixture(fields[0], @"example-user");
+        paste_fixture(fields[1], @"dummy-value");
     } else {
         assert(fields.count == 1 && [fields[0] isKindOfClass:NSSecureTextField.class]);
-        [fields[0] setStringValue:@"123456"];
+        paste_fixture(fields[0], @"123456");
     }
     stage++;
     [submit performClick:nil];
@@ -51,12 +61,19 @@ int main(void) {
                                                          backing:NSBackingStoreBuffered
                                                            defer:NO];
         window.title = @"Tunrook · synthetic login test";
+        set_form_window(window);
+        NSMenuItem *paste = [[app.mainMenu itemWithTitle:@"Edit"].submenu itemWithTitle:@"Paste"];
+        assert(paste.action == @selector(paste:) && [paste.keyEquivalent isEqualToString:@"v"]);
         [window center];
         [window makeKeyAndOrderFront:nil];
+        show_remove("Synthetic", 1);
+        assert(window.visible && !window.attachedSheet);
+        cancel_login();
+        assert(!strcmp(poll_form(), ""));
         [NSTimer scheduledTimerWithTimeInterval:0.6
                                         repeats:YES
                                           block:^(NSTimer *timer) {
-                                            check_sheet(window);
+                                            check_page(window);
                                           }];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
           int pipefd[2];
@@ -88,15 +105,19 @@ int main(void) {
           assert(challenge(&login, &form) == OC_FORM_RESULT_CANCELLED);
           assert(reject_certificate(&login, "untrusted") != 0);
           openconnect_vpninfo_free(login.vpn);
-          puts("Login, masked MFA, cancellation and certificate rejection passed.");
-          dispatch_sync(dispatch_get_main_queue(), ^{ [window orderOut:nil]; });
+          puts("Inline paste, login, masked MFA, cancellation and certificate rejection passed.");
+          dispatch_sync(dispatch_get_main_queue(), ^{
+            [window orderOut:nil];
+          });
           char account[513] = {0}, secret[513] = {0};
           assert(ovpn_prompt("Synthetic", 1, account, secret, sizeof(secret)) == 1);
           assert(!strcmp(account, "example-user") && !strcmp(secret, "dummy-value"));
           assert(ovpn_prompt("Synthetic", 0, account, secret, sizeof(secret)) == 1);
           assert(!strcmp(secret, "123456"));
           assert(ovpn_prompt("Synthetic", 0, account, secret, sizeof(secret)) == 0);
-          dispatch_sync(dispatch_get_main_queue(), ^{ assert(!window.visible); });
+          dispatch_sync(dispatch_get_main_queue(), ^{
+            assert(window.visible && !window.attachedSheet);
+          });
           puts("OpenVPN login, masked passphrase and cancellation passed.");
           exit(0);
         });

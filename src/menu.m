@@ -1,3 +1,4 @@
+#import "login.h"
 #import <AppKit/AppKit.h>
 
 // GPUI owns the application delegate. All menu access is main-thread only.
@@ -16,6 +17,7 @@ void tunrook_show(void) {
 
 void tunrook_hide(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
+      cancel_login();
       if (!dashboard.attachedSheet)
           [dashboard orderOut:nil];
     });
@@ -78,13 +80,8 @@ static NSImage *tower(NSInteger state) {
     return icon;
 }
 
-void tunrook_install(const uint8_t *bytes, size_t length) {
-    for (NSWindow *window in NSApp.windows) {
-        if ([window.title isEqualToString:@"Tunrook"]) {
-            dashboard = window;
-            break;
-        }
-    }
+void tunrook_install(void *view, const uint8_t *bytes, size_t length) {
+    dashboard = [(__bridge NSView *)view window];
     NSImage *appIcon = [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes length:length]];
     if (appIcon.valid) {
         appIcon.template = NO;
@@ -106,6 +103,7 @@ void tunrook_install(const uint8_t *bytes, size_t length) {
     }
     appItem.submenu = appMenu;
     NSApp.mainMenu = bar;
+    set_form_window(dashboard);
     statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     statusItem.button.image = tower(0);
     statusItem.button.toolTip = @"Tunrook";
