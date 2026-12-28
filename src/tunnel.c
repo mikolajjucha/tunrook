@@ -9,6 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <mach-o/dyld.h>
 #include <limits.h>
 
@@ -36,8 +37,10 @@ int main(int argc, char **argv) {
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
     if (strlcpy(addr.sun_path, argv[1], sizeof(addr.sun_path)) >= sizeof(addr.sun_path))
         return 1;
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0 || connect(fd, (struct sockaddr *)&addr, sizeof(addr)))
+    int inherited = !strcmp(argv[1], "--channel");
+    int fd = inherited ? 3 : socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0 || (!inherited && connect(fd, (struct sockaddr *)&addr, sizeof(addr))) ||
+        fcntl(fd, F_SETFD, FD_CLOEXEC) < 0)
         return 1;
     struct timeval timeout = {15, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));

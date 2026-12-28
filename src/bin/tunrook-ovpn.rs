@@ -1,3 +1,5 @@
+#[path = "../channel.rs"]
+mod channel;
 #[path = "../runtime.rs"]
 mod runtime;
 // The management interface stays in a private helper directory. The GUI can
@@ -259,7 +261,7 @@ fn main() {
         return;
     }
     let Some(path) = args.next() else { return };
-    let Ok(mut ui) = UnixStream::connect(path) else {
+    let Ok(mut ui) = channel::connect(path) else {
         return;
     };
     let Some(exe) = ovpn_config::binary() else {

@@ -1,3 +1,5 @@
+#[path = "../channel.rs"]
+mod channel;
 #[path = "../runtime.rs"]
 mod runtime;
 // One authorized session. The GUI sends a bounded configuration, never a path or command.
@@ -179,7 +181,7 @@ fn main() {
     let Some(path) = std::env::args_os().nth(1) else {
         return;
     };
-    let Ok(mut stream) = UnixStream::connect(path) else {
+    let Ok(mut stream) = channel::connect(path) else {
         return;
     };
     let Some(bin) = wg_config::installation() else {

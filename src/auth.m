@@ -7,6 +7,10 @@
 
 #import "sso.h"
 
+int bundled_openconnect_ready(void) {
+    return !openconnect_init_ssl();
+}
+
 static BOOL automatic(struct oc_form_opt *o) {
     return o->type == OC_FORM_OPT_HIDDEN || o->type == OC_FORM_OPT_SSO_USER ||
            o->type == OC_FORM_OPT_SSO_TOKEN || (o->flags & OC_FORM_OPT_IGNORE);
@@ -212,7 +216,7 @@ static int challenge(void *data, struct oc_auth_form *form) {
 int authenticate(const char *protocol, const char *url, int cancel, StatusCallback status,
                  void *context, void *credential, Login **out) {
     @autoreleasepool {
-        if (!&openconnect_init_ssl || openconnect_init_ssl())
+        if (openconnect_init_ssl())
             return 4;
         Login *login = calloc(1, sizeof(Login));
         if (!login)

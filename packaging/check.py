@@ -15,6 +15,9 @@ with tempfile.TemporaryDirectory() as tmp:
     conf.touch()
     env = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', STRONGSWAN_CONF=str(conf),
                OPENSSL_CONF='/dev/null',OPENSSL_MODULES=str(lib), DYLD_PRINT_LIBRARIES='1')
+    if (mac/'TunrookBroker').exists():
+        sp.run([mac/'Tunrook','--check-runtime'],env={'PATH':env['PATH']},check=True,timeout=10)
+        sp.run(['plutil','-lint',root/'Library/LaunchDaemons/io.github.mikolajjucha.tunrook.broker.plist'],check=True)
     for exe in ('openvpn','openconnect','wg','wireguard-go','bash','swanctl'):
         proc = sp.run([mac/exe,'--version'],cwd=tmp,env=env,capture_output=True,text=True,timeout=10)
         trace = proc.stderr

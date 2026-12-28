@@ -1,3 +1,5 @@
+#[path = "../channel.rs"]
+mod channel;
 #[path = "../runtime.rs"]
 mod runtime;
 // One foreground charon per authorized session. No system service or shared VICI socket.
@@ -350,7 +352,7 @@ fn main() {
     let Some(path) = std::env::args_os().nth(1) else {
         return;
     };
-    let Ok(mut s) = UnixStream::connect(path) else {
+    let Ok(mut s) = channel::connect(path) else {
         return;
     };
     let tag = run(&mut s).err().unwrap_or(b'D');

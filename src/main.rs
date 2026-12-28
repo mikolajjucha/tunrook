@@ -1,4 +1,8 @@
 mod credentials;
+unsafe extern "C" {
+    fn broker_status() -> i32;
+    fn broker_change(enable: i32) -> i32;
+}
 mod editor;
 mod ipsec;
 mod ipsec_config;
@@ -29,6 +33,7 @@ struct Dashboard {
     ovpn: Vec<String>,
     setup: Setup,
     show_system: bool,
+    broker: i32,
     saved: Vec<Target>,
     system_menu: bool,
     gateways: Vec<openconnect::Gateway>,
@@ -389,6 +394,13 @@ impl Dashboard {
                         }
                         view.sync_menu(cx);
                         if tick == 0 && (view.show_system || view.system_menu) {
+                            if view.show_system {
+                                let status = unsafe { broker_status() };
+                                if status != view.broker {
+                                    view.broker = status;
+                                    cx.notify();
+                                }
+                            }
                             view.refresh(None, cx);
                         }
                     })
@@ -640,6 +652,38 @@ impl Render for Dashboard {
                 }
                 list = list.child(line);
             }
+            let (hint, label) = match self.broker {
+                1 => ("Enabled · no prompt per tunnel", "Disable"),
+                2 => ("Approve in Login Items & Extensions", "Cancel"),
+                3 => ("Install the optional PKG to enable the helper.", ""),
+                _ => ("Approve once for future connections", "Enable"),
+            };
+            let mut section = heading("VPN helper");
+            if self.session.is_none() && !label.is_empty() {
+                section = section.child(action("helper", label, BLUE).on_click(cx.listener(
+                    |v, _, _, cx| {
+                        if v.session.is_some() {
+                            return;
+                        }
+                        let enable = v.broker == 0;
+                        let ok = unsafe { broker_change(enable.into()) } != 0;
+                        v.broker = unsafe { broker_status() };
+                        v.error = (!ok).then(|| {
+                            "Could not change helper settings. Check Login Items & Extensions."
+                                .into()
+                        });
+                        cx.notify();
+                    },
+                )));
+            }
+            list = list.child(section).child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_size(px(12.))
+                    .text_color(rgb(MUTED))
+                    .child(hint),
+            );
             list = list.child(heading("macOS VPN")).child(
                 div()
                     .flex()
@@ -792,6 +836,7 @@ impl Render for Dashboard {
                         .on_click(cx.listener(|v, _, _, cx| {
                             v.show_system = !v.show_system;
                             if v.show_system {
+                                v.broker = unsafe { broker_status() };
                                 v.refresh_saved();
                                 v.refresh(None, cx);
                             }
@@ -802,6 +847,22 @@ impl Render for Dashboard {
     }
 }
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-runtime")) {
+        unsafe extern "C" {
+            fn bundled_openconnect_ready() -> i32;
+        }
+        if unsafe { bundled_openconnect_ready() } == 0
+            || openconnect::binary().is_none()
+            || ovpn_config::binary().is_none()
+            || wg_config::installation().is_none()
+            || ipsec_config::installation().is_none()
+        {
+            eprintln!("Missing VPN runtime components.");
+            std::process::exit(1);
+        }
+        println!("Tunrook {} runtime OK", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let app = gpui_platform::application();
     app.on_reopen(|_| menu::show());
     app.run(|cx| {
@@ -837,7 +898,7 @@ impl Render for SettingsHint {
             .text_color(rgb(0xdcdfe6))
             .text_size(px(12.))
             .p_2()
-            .child("Saved sign-ins and macOS VPN")
+            .child("Settings")
     }
 }
 fn remove_button(idx: usize) -> Stateful<Div> {

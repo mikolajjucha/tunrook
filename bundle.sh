@@ -20,15 +20,19 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Tunrook</string>
 <key>CFBundleIdentifier</key><string>io.github.mikolajjucha.tunrook</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>20</string>
-<key>CFBundleShortVersionString</key><string>0.2.0</string>
+<key>CFBundleVersion</key><string>30</string>
+<key>CFBundleShortVersionString</key><string>0.3.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+mkdir -p "$app/Contents/Library/LaunchDaemons"
+cp packaging/*.plist "$app/Contents/Library/LaunchDaemons/"
+xcrun clang -Wall -Wextra -Werror -fobjc-arc -O2 src/broker.m -framework Foundation -framework Security -o "$app/Contents/MacOS/TunrookBroker"
 python3 packaging/runtime.py "$app"
-codesign --force --sign - "$app"
+codesign --force --options runtime --sign - "$app/Contents/MacOS/TunrookBroker"
+codesign --force --options runtime --entitlements packaging/local.entitlements --sign - "$app"
 codesign --verify --deep --strict "$app"
-out=target/0.2.0
+out=target/0.3.0
 mkdir -p "$out"
 if [ -e "$out/Tunrook.app" ]; then mv "$out/Tunrook.app" "$stage/previous.app"; fi
 mv "$app" "$out/"

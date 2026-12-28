@@ -16,7 +16,7 @@ Leave the box unchecked if you append a one-time code to your password. Disconne
 
 ## IPsec
 
-Install strongSwan with `brew install strongswan`. Choose **+ New VPN → FortiGate → IPsec VPN · IKEv2**. Tunrook starts strongSwan for the session. Leave any other strongSwan daemon stopped.
+Choose **+ New VPN → FortiGate → IPsec VPN · IKEv2**. Tunrook starts strongSwan for the session. Leave any other strongSwan daemon stopped.
 
 <img src="images/ipsec.png" width="370" alt="IPsec profile with example gateway, EAP username and a masked key field">
 
@@ -34,7 +34,7 @@ See [strongSwan on macOS](https://docs.strongswan.org/docs/latest/os/macos.html)
 
 ## OpenVPN
 
-Install OpenVPN with `brew install openvpn`. For manual setup, choose **+ New VPN → OpenVPN**.
+For manual setup, choose **+ New VPN → OpenVPN**.
 
 1. In **Server**, name the connection, enter the host and port, then choose UDP or TCP and the sign-in method.
 2. Select **Next** to open **Identity**. Choose a CA certificate or a PKCS#12 bundle. Add client credentials and a TLS key if your provider requires them. You can pick individual files from different folders.
@@ -60,7 +60,7 @@ tls-auth ta.key 1
 - Keep files in the profile directory or its subdirectories. Quote names containing spaces. Absolute paths must stay inside the profile directory. Symlinks and `..` are rejected.
 - Use PEM certificates and keys, or `pkcs12 client.p12` in place of the certificate/key pair. External `tls-crypt` and `tls-crypt-v2` keys are supported too.
 - Tunrook embeds the files during import, before requesting administrator access. The combined profile must fit in 256 KB. Originals are untouched. Remove and reimport to pick up renewed certificates.
-- **Connect** requests macOS authorization. A helper checks the self-contained profile again and passes it to Homebrew OpenVPN via stdin. OpenVPN verifies certificate contents and the server role. For `auth-user-pass` without a filename or an encrypted private key, enter credentials in the Tunrook window. You can [remember them in Keychain](#saved-sign-ins).
+- **Connect** requests macOS authorization unless the optional helper is active. A helper checks the self-contained profile again and passes it to OpenVPN via stdin. OpenVPN verifies certificate contents and the server role. For `auth-user-pass` without a filename or an encrypted private key, enter credentials in the Tunrook window. You can [remember them in Keychain](#saved-sign-ins).
 - Credential files, TAP, custom scripts, plugins and unrecognized directives are rejected. Separate MFA challenges and OpenVPN browser login are unsupported.
 
 ### DNS
@@ -87,7 +87,7 @@ Without DNS servers, existing settings stay in use. If the helper cannot install
 
 ## WireGuard
 
-Install the tools with `brew install wireguard-tools wireguard-go`. For a single peer, choose **+ New VPN → WireGuard**. In **This Mac**, name the profile and paste your device address and private key. Choose **Next** and enter the peer endpoint with its port, public key and allowed IP ranges. Select **Save profile**. Keep the private key on this Mac.
+For a single peer, choose **+ New VPN → WireGuard**. In **This Mac**, name the profile and paste your device address and private key. Choose **Next** and enter the peer endpoint with its port, public key and allowed IP ranges. Select **Save profile**. Keep the private key on this Mac.
 
 <img src="images/wireguard.png" width="370" alt="WireGuard device address, private key and optional DNS fields">
 
@@ -95,14 +95,14 @@ For multiple peers or an existing file, click **Import configuration** (.conf) a
 
 - Supports IPv4 and IPv6, multiple peers, DNS, MTU, split and default routes, preshared keys and keepalive. Supply an interface address and private key, a public key and allowed IPs for each peer, and at least one endpoint.
 - Only UTF-8 files up to 256 KB are accepted. Shell hooks, SaveConfig and unsupported settings are rejected. Review DNS and routes before connecting.
-- **Connect** requests macOS authorization. A separate helper runs Homebrew wg-quick and wireguard-go. A private temporary configuration under `/private/var/run` is cleared after startup and removed at teardown. Only use trusted builds and Homebrew installations.
+- **Connect** requests macOS authorization unless the optional helper is active. A separate helper runs wg-quick and wireguard-go. A private temporary configuration under `/private/var/run` is cleared after startup and removed at teardown. Only use trusted builds.
 - Amber means the interface is starting or has no recent handshake. Green means at least one peer completed a handshake within three minutes. A quiet tunnel can be idle until you send traffic. **Stop** or quitting Tunrook requests disconnection.
 
 Tunrook runs one managed tunnel at a time. System VPN profiles remain independent.
 
 ## OpenConnect
 
-Install the Homebrew client with `brew install openconnect`. Choose **+ New VPN**, then match the client in your instructions.
+Choose **+ New VPN**, then match the client in your instructions.
 
 - **FortiGate → SSL VPN** uses the remote gateway and optional custom port, for example `vpn.example.com:10443`.
 - For IKEv2 and a pre-shared key, use [IPsec](#ipsec).
@@ -120,7 +120,7 @@ Install the Homebrew client with `brew install openconnect`. Choose **+ New VPN*
 
 After sign-in, macOS asks for authorization to start the tunnel helper. **Stop** and quitting the app request disconnection. Only one managed tunnel can run at a time.
 
-The helper receives a short-lived session cookie via a private Unix socket after the app checks the peer UID. It passes the cookie to OpenConnect on standard input. This development build runs a locally built helper, Homebrew OpenConnect and its network script with administrator privileges. Only use a trusted installation. There is no system-wide daemon.
+The helper receives a short-lived session cookie via a private Unix socket after the app checks the peer UID or the broker signature. It passes the cookie to OpenConnect on standard input. This development build runs a locally built helper, Homebrew OpenConnect and its network script with administrator privileges. Only use a trusted installation. The optional system helper can be disabled in Settings.
 
 Profiles store the address, optional display name and protocol in `~/Library/Application Support/Tunrook/profiles.json`. Do not include secrets in paths. The app does not change sudoers. Optional saved passwords go in Keychain.
 

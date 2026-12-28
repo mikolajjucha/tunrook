@@ -15,7 +15,7 @@ For a local, ad-hoc signed bundle, install all engines listed in the README firs
 
 ```sh
 ./bundle.sh
-open target/0.2.0/Tunrook.app
+open target/0.3.0/Tunrook.app
 ```
 
 ## Tests
@@ -37,4 +37,22 @@ Please use synthetic profiles in issues and tests.
 
 The builder copies the engines and their non-system Mach-O dependencies from installed Homebrew bottles. It verifies the stock OpenConnect network script, relocates the strongSwan plugin directory to the private session directory and re-signs each executable locally. The source checkout can still use Homebrew directly. The packaged app looks up engines only inside its own bundle.
 
-Run `./packaging/dmg.sh 0.2.0` after building. The smoke check verifies the bundle signature and runs the engines with system-only PATH, including a strongSwan plugin load. It does not configure a VPN. Test on a clean Mac before releasing. These images are local test artifacts. Third-party components retain their licenses. Review corresponding source, license notices, modifications and redistribution obligations for every shipped dependency before publishing a binary. The included Homebrew recipes and available notices are an inventory, not a complete source distribution.
+Run `./packaging/dmg.sh 0.3.0` after building. The smoke check verifies the bundle signature and runs the engines with system-only PATH, including a strongSwan plugin load. It does not configure a VPN. Test on a clean Mac before releasing. These images are local test artifacts. Third-party components retain their licenses. Review corresponding source, license notices, modifications and redistribution obligations for every shipped dependency before publishing a binary. The included Homebrew recipes and available notices are an inventory, not a complete source distribution.
+
+## Optional privileged helper (0.3.0, experimental)
+
+Run `./packaging/pkg.sh` after building to make a local installer. The PKG places the app at `/Applications/Tunrook.app` with root ownership. It contains no installation scripts and does not register a daemon. The DMG is the simpler option for per-connection authorization.
+
+**Settings → VPN helper → Enable** requests registration with SMAppService. If approval is pending, check Login Items & Extensions in System Settings. Disable it in Tunrook before uninstalling or upgrading. Unregistered and pending installations use the per-connection authorization flow. If the registered broker is unavailable, disable it explicitly to return to that flow.
+
+The broker verifies root ownership and permissions, checks the active console user and the sender's executable path via the XPC audit token, and restricts requests to four fixed helpers. The two sides pin the installed code hashes. Each session gets a new socket pair. The GUI uses a local library validation exception for ad-hoc dependencies. The broker has no such exception. Revisit signing, library validation, identity requirements, updates and independent security review before a public release.
+
+Run these checks without sudo after building:
+
+```sh
+clang -fobjc-arc tests/broker.m -framework Foundation -framework Security -o target/broker-test
+target/broker-test "$PWD/target/0.3.0/Tunrook.app/Contents/MacOS"
+python3 packaging/check.py target/0.3.0/Tunrook.app
+```
+
+The tests use anonymous XPC, a synthetic worker and a local runtime probe. They do not prove launchd registration, privileged execution or VPN connectivity. On a disposable Mac, install the PKG, approve the helper, connect twice, disconnect, quit, reopen and disable the helper. Confirm the next connection requests authorization again. Test an upgrade and removal before release.

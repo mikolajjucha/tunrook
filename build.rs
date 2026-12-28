@@ -2,6 +2,8 @@ use std::{path::Path, process::Command};
 
 fn main() {
     for name in [
+        "src/service.h",
+        "src/service.m",
         "src/form.m",
         "src/editor.m",
         "src/dns.m",
@@ -28,6 +30,7 @@ fn main() {
     let lib = format!("{prefix}/opt/openconnect");
     cc::Build::new()
         .files([
+            "src/service.m",
             "src/dns.m",
             "src/menu.m",
             "src/login.m",
@@ -42,9 +45,10 @@ fn main() {
         .compile("form");
     println!("cargo:rustc-link-lib=framework=AppKit");
     println!("cargo:rustc-link-lib=framework=Security");
+    println!("cargo:rustc-link-lib=framework=ServiceManagement");
     println!("cargo:rustc-link-lib=framework=SystemConfiguration");
     println!("cargo:rustc-link-lib=framework=WebKit");
-    println!("cargo:rustc-link-arg-bin=tunrook=-Wl,-weak_library,{lib}/lib/libopenconnect.dylib");
+    println!("cargo:rustc-link-arg-bin=tunrook={lib}/lib/libopenconnect.dylib");
     let out = std::env::var("OUT_DIR").unwrap();
     let status = Command::new("xcrun")
         .args([

@@ -3,7 +3,7 @@ use crate::profiles::Kind;
 use std::{
     io,
     os::{
-        fd::AsRawFd,
+        fd::{AsRawFd, FromRawFd},
         unix::{
             fs::PermissionsExt,
             net::{UnixListener, UnixStream},
@@ -17,11 +17,12 @@ use std::{
 };
 
 #[derive(Clone, Copy, PartialEq)]
+#[repr(u64)]
 pub enum Helper {
-    WireGuard,
-    OpenVpn,
-    OpenConnect,
-    Ipsec,
+    WireGuard = 1,
+    OpenVpn = 2,
+    OpenConnect = 3,
+    Ipsec = 4,
 }
 
 #[derive(Clone, PartialEq)]
@@ -166,6 +167,27 @@ pub fn authorize(
     cancelled: &mut dyn FnMut() -> bool,
     tx: &mpsc::Sender<&'static str>,
 ) -> io::Result<UnixStream> {
+    unsafe extern "C" {
+        fn broker_connect(kind: u64) -> i32;
+    }
+    if cancelled() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    let fd = unsafe { broker_connect(kind as u64) };
+    if fd >= 0 {
+        // XPC checked the pinned signature of the privileged Mach service.
+        let stream = unsafe { UnixStream::from_raw_fd(fd) };
+        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+        if cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        return Ok(stream);
+    }
+    if fd == -2 {
+        return Err(io::Error::other(
+            "VPN helper unavailable or busy. Retry or disable it in Settings.",
+        ));
+    }
     let dir = tempfile::Builder::new()
         .prefix("tunrook-")
         .permissions(std::fs::Permissions::from_mode(0o700))

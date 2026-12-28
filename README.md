@@ -26,19 +26,29 @@ Built with Rust, [GPUI](https://www.gpui.rs/) and AppKit. Bring your own VPN ser
 | [OpenConnect](docs/profiles.md#openconnect) | **Work VPN** | Passwords, MFA and browser sign-in on supported gateways |
 | [macOS VPN](docs/profiles.md#system-vpn) | Use the gear icon | Start and stop existing system services |
 
-For **FortiGate**, choose **SSL VPN** to connect with OpenConnect. **IPsec VPN** uses Homebrew strongSwan directly. Neither path requires FortiClient.
+For **FortiGate**, choose **SSL VPN** to connect with OpenConnect. **IPsec VPN** uses strongSwan directly. Neither path requires FortiClient.
 
 Other work VPNs include AnyConnect, GlobalProtect, Pulse Secure, Juniper, F5 and Array. Sign-in options depend on the gateway and installed client.
 
 ## Quick start
+
+**Local test builds for Apple Silicon** include all four engines. Pick one installation method.
+
+- **DMG** — drag Tunrook into Applications. Approve each tunnel in macOS.
+- **PKG** — install the administrator-owned app in Applications, then choose **⚙ → VPN helper → Enable**. Approve it in System Settings if prompted. This optional helper is experimental. If macOS refuses registration, leave it disabled and approve connections individually.
+
+Quit any running copy before switching versions. Disable the helper before replacing or removing the app.
+
+### Build from source
 
 For a local build, install Xcode, stable Rust and Homebrew on the build Mac. The app includes the VPN engines, so the destination Mac does not need Homebrew. Use a matching architecture and macOS version.
 
 ```sh
 brew install openconnect openvpn wireguard-tools wireguard-go bash strongswan
 ./bundle.sh
-open target/0.2.0/Tunrook.app
-./packaging/dmg.sh 0.2.0
+open target/0.3.0/Tunrook.app
+./packaging/dmg.sh 0.3.0
+./packaging/pkg.sh
 ```
 
 This is a local test build with an ad-hoc signature. It has no Developer ID signature or Apple notarization. macOS may block downloaded copies. Only run builds you trust. See the [development guide](docs/development.md) before redistribution.
@@ -61,7 +71,7 @@ This is a local test build with an ad-hoc signature. It has no Developer ID sign
 - **IPsec** stores the pre-shared key with the profile. You can remember the EAP password separately.
 - **OpenConnect** saves the gateway address, optional name and protocol locally. Keep secrets out of gateway URLs.
 - **[Remember in Keychain](docs/profiles.md#saved-sign-ins)** is off by default. Save reusable credentials after a successful connection. Choose **⚙ → Saved sign-ins → Forget** to clear them.
-- **Tunnel helpers** run with administrator privileges. Use trusted local builds and Homebrew installations. Tunrook does not install a system-wide daemon.
+- **Tunnel helpers** run with administrator privileges. Use trusted local builds. The optional helper is registered with macOS only when enabled in Settings.
 
 See the [profile guide](docs/profiles.md) for certificate paths, temporary files, DNS behavior and protocol limitations.
 
