@@ -6,7 +6,8 @@
   <a href="#quick-start"><strong>Quick start</strong></a> &nbsp; · &nbsp;
   <a href="docs/profiles.md">Profile guide</a> &nbsp; · &nbsp;
   <a href="docs/development.md">Build &amp; test</a> &nbsp; · &nbsp;
-  <a href="LICENSE">MIT license</a>
+  <a href="LICENSE">MIT license</a> &nbsp; · &nbsp;
+  <a href="https://ko-fi.com/mikolajjucha/goal?g=0">Support on Ko-fi</a>
 </p>
 
 **Tunrook** puts your VPN profiles in one small macOS window. Import a tunnel, add a work gateway or use a VPN already configured on your Mac. Once set up, you can switch connections from the menu bar.
@@ -74,6 +75,10 @@ This is a local test build with an ad-hoc signature. It has no Developer ID sign
 - **Tunnel helpers** run with administrator privileges. Use trusted local builds. The optional helper is registered with macOS only when enabled in Settings.
 
 See the [profile guide](docs/profiles.md) for certificate paths, temporary files, DNS behavior and protocol limitations.
+
+## Support Tunrook
+
+Tunrook is free and open source. I’m [raising funds on Ko-fi](https://ko-fi.com/mikolajjucha/goal?g=0) for one year of Apple Developer Program membership so I can sign and notarize macOS releases and make installation easier.
 
 ## Contributing
 
