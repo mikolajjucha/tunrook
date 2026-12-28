@@ -62,7 +62,12 @@ impl Kind {
         names.sort();
         Ok(names)
     }
+    #[cfg(test)]
     pub fn import(self, path: &Path) -> Result<String, String> {
+        let (name, data) = self.read_source(path)?;
+        self.save_source(path, &name, &data, &Default::default(), &mut vec![])
+    }
+    pub fn read_source(self, path: &Path) -> Result<(String, Zeroizing<String>), String> {
         if Self::from_path(path)? != self {
             return Err("Profile type does not match the file.".into());
         }
@@ -86,10 +91,23 @@ impl Kind {
         file.take(LIMIT as u64 + 1)
             .read_to_string(&mut data)
             .map_err(|_| "Cannot read configuration as UTF-8.")?;
+        if data.len() > LIMIT {
+            return Err("Configuration exceeds 256 KB.".into());
+        }
+        Ok((name.into(), data))
+    }
+    pub fn save_source(
+        self,
+        path: &Path,
+        name: &str,
+        data: &str,
+        picks: &std::collections::HashMap<String, String>,
+        missing: &mut Vec<(String, String, String)>,
+    ) -> Result<String, String> {
         let config = match self {
             Self::Ipsec => return Err("Use the IPsec form.".into()),
-            Self::WireGuard => wg_config::parse(&data)?,
-            Self::OpenVpn => crate::ovpn_import::import(path, &data)?,
+            Self::WireGuard => wg_config::parse(data)?,
+            Self::OpenVpn => crate::ovpn_import::resolve(path, data, picks, missing)?,
         };
         self.store(name, &config)
     }

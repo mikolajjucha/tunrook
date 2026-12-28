@@ -322,3 +322,77 @@ mod tests {
 #[path = "revise.rs"]
 mod revise;
 pub use revise::existing;
+
+pub async fn import(
+    path: std::path::PathBuf,
+    cx: &AsyncApp,
+) -> Result<Option<(Kind, String)>, String> {
+    unsafe extern "C" {
+        fn show_existing(page: i32, input: *const u8, length: usize);
+    }
+    let kind = Kind::from_path(&path)?;
+    let (path, name, data) = cx
+        .background_executor()
+        .spawn(async move {
+            kind.read_source(&path)
+                .map(|(name, data)| (path, name, data))
+        })
+        .await?;
+    let source = std::sync::Arc::new((path, data));
+    let mut fields = Fields(HashMap::new());
+    let mut shown = false;
+    loop {
+        let input = source.clone();
+        let label = if shown {
+            fields.get("name").to_owned()
+        } else {
+            name.clone()
+        };
+        let (result, missing) = cx
+            .background_executor()
+            .spawn(async move {
+                let mut missing = vec![];
+                let result = kind.save_source(&input.0, &label, &input.1, &fields.0, &mut missing);
+                (result, missing)
+            })
+            .await;
+        match result {
+            Ok(saved) => {
+                if shown {
+                    unsafe { editor_reply(std::ptr::null()) };
+                }
+                return Ok(Some((kind, saved)));
+            }
+            Err(e) if shown => {
+                let msg = CString::new(e).unwrap_or_default();
+                unsafe { editor_reply(msg.as_ptr()) }
+            }
+            Err(e) if missing.is_empty() => return Err(e),
+            Err(_) => {
+                let payload =
+                    serde_json::to_vec(&serde_json::json!({"missing":missing,"name":name}))
+                        .map_err(|_| "Cannot display import.")?;
+                unsafe { show_existing(1, payload.as_ptr(), payload.len()) };
+                shown = true;
+            }
+        }
+        loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(70))
+                .await;
+            let mut len = 0;
+            let ptr = unsafe { editor_input(&mut len) };
+            if ptr.is_null() {
+                continue;
+            }
+            if len == 0 {
+                return Ok(None);
+            }
+            fields = Fields(
+                serde_json::from_slice(unsafe { std::slice::from_raw_parts(ptr, len) })
+                    .map_err(|_| "Invalid file selection.")?,
+            );
+            break;
+        }
+    }
+}

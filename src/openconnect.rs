@@ -261,7 +261,8 @@ pub fn connect(
                 thread::sleep(Duration::from_millis(100))
             }
             _ => {
-                return Err(io::Error::other(
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
                     "The VPN tunnel ended. Check your network and try again.",
                 ));
             }

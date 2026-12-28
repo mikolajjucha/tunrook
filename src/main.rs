@@ -1,3 +1,4 @@
+mod activity;
 mod credentials;
 mod desktop;
 unsafe extern "C" {
@@ -29,6 +30,9 @@ use std::time::Duration;
 #[derive(Default)]
 struct Dashboard {
     menu: menu::Menu,
+    options: Option<Target>,
+    activity: bool,
+    updates: activity::Updates,
     desktop: desktop::Desktop,
     wg: Vec<String>,
     ipsec: Vec<String>,
@@ -117,6 +121,9 @@ impl Dashboard {
                         if old != new {
                             let rank = v.desktop.rank(&old);
                             v.desktop.update(&old, 3);
+                            if rank & 4 != 0 {
+                                v.desktop.update(&new, 4);
+                            }
                             if rank & 2 != 0 {
                                 v.desktop.update(&new, 1);
                             }
@@ -192,21 +199,18 @@ impl Dashboard {
                     _ => Err("Could not open the file picker.".to_owned()),
                 },
             };
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    selected?
-                        .map(|path| {
-                            let kind = Kind::from_path(&path)?;
-                            kind.import(&path).map(|name| (kind, name))
-                        })
-                        .transpose()
-                })
-                .await;
+            let result = match selected {
+                Ok(Some(path)) => editor::import(path, cx).await,
+                Ok(None) => Ok(None),
+                Err(e) => Err(e),
+            };
             let _ = this.update(cx, |v, cx| {
                 v.editing = false;
                 match result {
                     Ok(Some((kind, name))) => {
+                        v.activity = false;
+                        v.show_system = false;
+                        v.options = None;
                         v.setup = Setup::Connections;
                         v.imported(kind).push(name);
                         v.imported(kind).sort();
@@ -304,7 +308,12 @@ impl Dashboard {
             None => IDLE,
         };
         let busy = active.is_some_and(|s| s.status != "Interface up · no recent handshake");
-        let mut line = row(name, protocol.into(), dot, idx, busy);
+        let detail = if self.desktop.rank(&target) & 4 != 0 {
+            format!("{protocol} · Auto")
+        } else {
+            protocol.into()
+        };
+        let mut line = row(name, detail, dot, idx, busy);
         let star = target.clone();
         let favorite = self.desktop.rank(&target) & 2 != 0;
         line = line.child(
@@ -322,13 +331,18 @@ impl Dashboard {
         if self.session.is_none() && !self.waiting() {
             let item = target.clone();
             line = line.child(
-                action(("edit", idx), "Edit", MUTED)
-                    .on_click(cx.listener(move |v, _, _, cx| v.edit_existing(item.clone(), cx))),
-            );
-            let item = target.clone();
-            line = line.child(
-                remove_button(idx)
-                    .on_click(cx.listener(move |view, _, _, cx| view.remove(item.clone(), cx))),
+                action(
+                    ("options", idx),
+                    "•••",
+                    if self.options.as_ref() == Some(&target) {
+                        BLUE
+                    } else {
+                        MUTED
+                    },
+                )
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.show_options(item.clone(), cx);
+                })),
             );
         }
         if self.session.is_none() || active.is_some() {
@@ -345,24 +359,93 @@ impl Dashboard {
         }
         line
     }
+    fn show_options(&mut self, target: Target, cx: &mut Context<Self>) {
+        if self.editing || self.session.is_some() || self.waiting() {
+            return;
+        }
+        self.options = if self.options.as_ref() == Some(&target) {
+            None
+        } else {
+            Some(target)
+        };
+        cx.notify();
+    }
+    fn profile_controls(&self, item: Target, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let auto = self.desktop.rank(&item) & 4 != 0;
+        let edit = item.clone();
+        let startup = item.clone();
+        let controls = div()
+            .flex()
+            .px_2()
+            .py_1()
+            .gap_1()
+            .items_center()
+            .bg(rgb(PANEL))
+            .child(
+                action(("edit", i), "Edit", BLUE).on_click(cx.listener(move |v, _, _, cx| {
+                    v.options = None;
+                    v.edit_existing(edit.clone(), cx);
+                })),
+            )
+            .child(
+                action(
+                    ("auto", i),
+                    if auto {
+                        "Disable auto-connect"
+                    } else {
+                        "Connect at launch"
+                    },
+                    if auto { GREEN } else { BLUE },
+                )
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.desktop.update(&startup, 4);
+                    v.options = None;
+                    cx.notify();
+                })),
+            )
+            .child(div().flex_1())
+            .child(remove_button(i).on_click(cx.listener(move |v, _, _, cx| {
+                v.options = None;
+                v.remove(item.clone(), cx);
+            })));
+        unsafe extern "C" {
+            fn reduce_motion() -> i32;
+        }
+        if unsafe { reduce_motion() } != 0 {
+            return controls.into_any_element();
+        }
+        controls
+            .with_animation(
+                ("open-options", i),
+                Animation::new(Duration::from_millis(130)),
+                |el, t| el.opacity(t),
+            )
+            .into_any_element()
+    }
     fn toggle(&mut self, target: Target, cx: &mut Context<Self>) {
         if self.editing {
             return;
         }
+        self.options = None;
         self.error = None;
         if let Some(session) = self.session.as_mut() {
             if session.gateway == target {
                 self.desktop.cancel();
+                self.desktop.history.event("Stop requested");
                 menu::cancel_prompt();
                 if let Err(e) = session.stop() {
                     self.error = Some(e.to_string());
                 }
             }
         } else {
+            self.desktop.history.event("Starting connection");
             self.desktop.starting();
             match session::Session::start(target) {
                 Ok(s) => self.session = Some(s),
-                Err(e) => self.error = Some(e.to_string()),
+                Err(e) => {
+                    self.desktop.history.event("Could not start worker");
+                    self.error = Some(e.to_string());
+                }
             }
         }
         cx.notify();
@@ -429,6 +512,9 @@ impl Dashboard {
         for target in view.targets() {
             view.desktop.update(&target, 0);
         }
+        if view.error.is_none() && !view.unreadable {
+            view.desktop.launch(view.targets());
+        }
         if view.count() == 0 && !view.unreadable {
             view.setup = Setup::Choose;
         }
@@ -452,6 +538,7 @@ impl Dashboard {
                                 view.desktop.sample(sample);
                             }
                             if old != session.status {
+                                view.desktop.history.event(session.status);
                                 view.desktop
                                     .observed(session.status, session.gateway.clone());
                             }
@@ -465,12 +552,20 @@ impl Dashboard {
                                 Ok(true) if session.status == old => {}
                                 Ok(true) => cx.notify(),
                                 Ok(false) => {
-                                    view.desktop.finished(false);
+                                    view.desktop.finished(
+                                        &session.gateway,
+                                        None,
+                                        session.status == "Stopping…",
+                                    );
                                     view.session = None;
                                     cx.notify();
                                 }
                                 Err(e) => {
-                                    view.desktop.finished(true);
+                                    view.desktop.finished(
+                                        &session.gateway,
+                                        Some(&e),
+                                        session.status == "Stopping…",
+                                    );
                                     view.error = Some(e.to_string());
                                     view.session = None;
                                     cx.notify();
@@ -543,6 +638,26 @@ fn action(id: impl Into<ElementId>, label: &'static str, color: u32) -> Stateful
         .hover(move |s| s.bg(rgb(color).opacity(0.17)))
         .active(move |s| s.bg(rgb(color).opacity(0.26)))
         .child(label)
+}
+fn switch(id: usize, on: bool) -> Stateful<Div> {
+    div()
+        .id(("switch", id))
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .w(px(30.))
+        .h(px(17.))
+        .px(px(2.))
+        .rounded_full()
+        .bg(rgb(if on { GREEN } else { 0x525563 }))
+        .when(on, |s| s.justify_end())
+        .hover(|s| s.opacity(0.82))
+        .child(
+            div()
+                .size(px(13.))
+                .rounded_full()
+                .bg(rgb(if on { BG } else { 0xe2e4ed })),
+        )
 }
 fn heading(title: &'static str) -> Div {
     div()
@@ -632,6 +747,7 @@ impl Render for Dashboard {
                         .when(self.session.is_some(), |s| s.opacity(0.45))
                         .when(self.session.is_none(), |s| {
                             s.on_click(cx.listener(|v, _, _, cx| {
+                                v.options = None;
                                 v.desktop.cancel();
                                 v.setup = Setup::Choose;
                                 v.error = None;
@@ -651,7 +767,7 @@ impl Render for Dashboard {
             );
         }
         if self.waiting() {
-            list = list.child(heading("Reconnecting after wake…").child(
+            list = list.child(heading(self.desktop.pending_label()).child(
                 action("cancel-wake", "Cancel", RED).on_click(cx.listener(|v, _, _, cx| {
                     v.desktop.cancel();
                     cx.notify();
@@ -660,7 +776,14 @@ impl Render for Dashboard {
         }
         for (i, t) in self.targets().into_iter().enumerate() {
             let active = self.session.as_ref().is_some_and(|s| s.gateway == t);
-            list = list.child(self.tunnel(i, t, cx));
+            let context = t.clone();
+            list = list.child(self.tunnel(i, t.clone(), cx).on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |v, _, _, cx| v.show_options(context.clone(), cx)),
+            ));
+            if self.options.as_ref() == Some(&t) && self.session.is_none() && !self.waiting() {
+                list = list.child(self.profile_controls(t, i, cx));
+            }
             if active && let Some(info) = &self.desktop.detail {
                 list = list.child(
                     div()
@@ -706,23 +829,17 @@ impl Render for Dashboard {
             for (bit, label) in [
                 (1, "Launch at login"),
                 (2, "Reconnect after wake"),
+                (32, "Reconnect on network change"),
                 (4, "Connection notifications"),
                 (8, "Hide Dock icon"),
             ] {
                 let on = self.desktop.settings & bit != 0;
                 let pending = bit == 1 && self.desktop.settings & 16 != 0;
-                let state = if pending {
-                    "Approve…"
-                } else if on {
-                    "On"
+                let control = if pending {
+                    action(("pref", bit as usize), "Approve…", BLUE)
                 } else {
-                    "Off"
-                };
-                let control = action(
-                    ("pref", bit as usize),
-                    state,
-                    if on { GREEN } else { MUTED },
-                )
+                    switch(bit as usize, on)
+                }
                 .on_click(cx.listener(move |v, _, _, cx| {
                     v.error = (!v.desktop.change(bit)).then(|| {
                         "Open the installed Tunrook app and check macOS System Settings.".into()
@@ -742,7 +859,9 @@ impl Render for Dashboard {
                         .child(control),
                 );
             }
-            list = list.child(heading("Saved sign-ins"));
+            list = list
+                .child(self.update_row(cx))
+                .child(heading("Saved sign-ins"));
             if self.saved.is_empty() {
                 list = list.child(
                     div()
@@ -904,13 +1023,16 @@ impl Render for Dashboard {
             .bg(rgb(BG))
             .text_color(rgb(0xdcdfe6))
             .text_size(px(13.))
-            .child(
-                if !self.show_system && self.setup != Setup::Connections && self.session.is_none() {
-                    self.setup_page(cx)
-                } else {
-                    list
-                },
-            );
+            .child(if self.activity {
+                self.activity_page(cx)
+            } else if !self.show_system
+                && self.setup != Setup::Connections
+                && self.session.is_none()
+            {
+                self.setup_page(cx).into_any_element()
+            } else {
+                list.into_any_element()
+            });
         if let Some(error) = self.error.clone() {
             panel = panel.child(
                 div()
@@ -958,10 +1080,24 @@ impl Render for Dashboard {
                     format!("{n} profiles")
                 })
                 .child(
+                    action(
+                        "activity",
+                        "Activity",
+                        if self.activity { BLUE } else { MUTED },
+                    )
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        v.activity = !v.activity;
+                        v.options = None;
+                        cx.notify();
+                    })),
+                )
+                .child(
                     action("settings", "⚙︎", MUTED)
                         .text_size(px(16.))
                         .tooltip(|_, cx| cx.new(|_| SettingsHint).into())
                         .on_click(cx.listener(|v, _, _, cx| {
+                            v.activity = false;
+                            v.options = None;
                             v.show_system = !v.show_system;
                             if v.show_system {
                                 v.desktop.refresh();
@@ -1032,7 +1168,7 @@ impl Render for SettingsHint {
     }
 }
 fn remove_button(idx: usize) -> Stateful<Div> {
-    action(("remove", idx), "×", MUTED).text_size(px(15.))
+    action(("remove", idx), "Remove", RED)
 }
 #[cfg(test)]
 mod button_tests {

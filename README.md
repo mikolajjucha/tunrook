@@ -25,6 +25,8 @@
 
 **New in 0.4.0** · [Edit profiles, pin favorites and reconnect after wake](docs/profiles.md#daily-use-in-040). Open trusted VPN files from Finder and see connection time and traffic in the app.
 
+**0.5.0 source preview** · [Complete an OpenVPN import, connect at launch and review connection diagnostics](docs/profiles.md#daily-use-in-050). The downloads above are still 0.4.0.
+
 ## Quick start
 
 **Choose one installer.** Both include all four VPN engines. You’ll need a VPN server or provider account of your own.

@@ -122,7 +122,7 @@ impl Dashboard {
         let ranked = self
             .targets()
             .into_iter()
-            .filter(|t| self.desktop.rank(t) != 0)
+            .filter(|t| self.desktop.rank(t) & 3 != 0)
             .map(|t| {
                 let name = match &t {
                     Target::Imported(k, n) => format!(
@@ -149,7 +149,7 @@ impl Dashboard {
                 names
                     .iter()
                     .map(|n| (n.clone(), Target::Imported(kind, n.clone())))
-                    .filter(|(_, t)| self.desktop.rank(t) == 0)
+                    .filter(|(_, t)| self.desktop.rank(t) & 3 == 0)
                     .collect(),
             );
         }
@@ -157,7 +157,7 @@ impl Dashboard {
             "OpenConnect",
             self.gateways
                 .iter()
-                .filter(|g| self.desktop.rank(&Target::OpenConnect((*g).clone())) == 0)
+                .filter(|g| self.desktop.rank(&Target::OpenConnect((*g).clone())) & 3 == 0)
                 .map(|g| {
                     (
                         format!("{} · {}", g.display_name(), g.label()),

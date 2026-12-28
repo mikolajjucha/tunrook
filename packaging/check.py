@@ -7,7 +7,7 @@ import tempfile
 
 root = Path(sys.argv[1]).resolve()/'Contents'
 info = plistlib.loads((root/'Info.plist').read_bytes())
-if info['CFBundleShortVersionString'] == '0.4.0':
+if info['CFBundleShortVersionString'] in ('0.4.0', '0.5.0'):
     types = info['CFBundleDocumentTypes']
     if {ext for entry in types for ext in entry['CFBundleTypeExtensions']} != {'conf', 'ovpn'}:
         raise RuntimeError('Missing VPN profile file associations')

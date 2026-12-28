@@ -32,12 +32,23 @@ fn reference(args: &str) -> Result<(&str, Option<&str>), String> {
     Ok((name, direction))
 }
 
-fn load(base: &Path, name: &str, tag: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+enum FileError {
+    Outside,
+    Unreadable,
+}
+impl FileError {
+    fn describe(self, tag: &str) -> String {
+        match self{
+            Self::Outside=>"Keep certificates and keys beside the .ovpn file or in a subfolder. No links or '..'.".into(),
+            Self::Unreadable=>format!("Cannot read {tag} file. Check its location and permissions.")
+        }
+    }
+}
+fn load(base: &Path, name: &str) -> Result<Zeroizing<Vec<u8>>, FileError> {
     let path = Path::new(name);
-    let outside =
-        "Keep certificates and keys beside the .ovpn file or in a subfolder. No links or '..'.";
+
     let rel = if path.is_absolute() {
-        path.strip_prefix(base).map_err(|_| outside)?
+        path.strip_prefix(base).map_err(|_| FileError::Outside)?
     } else {
         path
     };
@@ -45,9 +56,9 @@ fn load(base: &Path, name: &str, tag: &str) -> Result<Zeroizing<Vec<u8>>, String
         .components()
         .any(|c| !matches!(c, Component::CurDir | Component::Normal(_)))
     {
-        return Err(outside.into());
+        return Err(FileError::Outside);
     }
-    let error = || format!("Cannot read {tag} file. Check its location and permissions.");
+    let error = || FileError::Unreadable;
     let dir = base.canonicalize().map_err(|_| error())?;
     let file = OpenOptions::new()
         .read(true)
@@ -74,7 +85,10 @@ pub(super) fn append_file(
     name: &str,
     tag: &str,
 ) -> Result<(), String> {
-    let bytes = load(base, name, tag)?;
+    let bytes = load(base, name).map_err(|e| e.describe(tag))?;
+    embed(out, tag, &bytes)
+}
+fn embed(out: &mut String, tag: &str, bytes: &[u8]) -> Result<(), String> {
     out.push_str(&format!("<{tag}>\n"));
     if tag == "pkcs12" {
         if bytes.first() != Some(&0x30) {
@@ -85,7 +99,7 @@ pub(super) fn append_file(
             out.push('\n');
         }
     } else {
-        let pem = std::str::from_utf8(&bytes).map_err(|_| "Expected PEM or OpenVPN key text.")?;
+        let pem = std::str::from_utf8(bytes).map_err(|_| "Expected PEM or OpenVPN key text.")?;
         if pem.contains(['<', '>', '\0']) {
             return Err("Invalid certificate or key contents.".into());
         }
@@ -99,11 +113,22 @@ pub(super) fn append_file(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn import(path: &Path, input: &str) -> Result<Zeroizing<String>, String> {
+    resolve(path, input, &Default::default(), &mut vec![])
+}
+
+// A replacement can only come from the file picker for that specific line.
+pub fn resolve(
+    path: &Path,
+    input: &str,
+    picks: &std::collections::HashMap<String, String>,
+    missing: &mut Vec<(String, String, String)>,
+) -> Result<Zeroizing<String>, String> {
     let base = path.parent().ok_or("Missing profile folder.")?;
     let mut out = Zeroizing::new(String::with_capacity(LIMIT));
     let mut closing = None;
-    for raw in input.trim_start_matches('\u{feff}').lines() {
+    for (i, raw) in input.trim_start_matches('\u{feff}').lines().enumerate() {
         let line = raw.trim();
         let tag = line.split_ascii_whitespace().next().unwrap_or("");
         if let Some(end) = &closing {
@@ -123,11 +148,49 @@ pub fn import(path: &Path, input: &str) -> Result<Zeroizing<String>, String> {
                 }
                 out.push_str(&format!("key-direction {d}\n"));
             }
-            append_file(&mut out, base, name, tag)?;
+            let id = format!("file{i}");
+            if let Some(selected) = picks.get(&id) {
+                let path = Path::new(selected);
+                if !path.is_absolute() {
+                    return Err(format!("Choose a file for {tag}."));
+                }
+                append_file(
+                    &mut out,
+                    path.parent().ok_or("Invalid selection.")?,
+                    selected,
+                    tag,
+                )?;
+            } else {
+                match load(base, name) {
+                    Ok(bytes) => embed(&mut out, tag, &bytes)?,
+                    Err(FileError::Outside) => return Err(FileError::Outside.describe(tag)),
+                    Err(FileError::Unreadable) => {
+                        if missing.len() >= 12 {
+                            return Err("Too many missing files. Check your profile folder.".into());
+                        }
+                        let filename = Path::new(name)
+                            .file_name()
+                            .and_then(|v| v.to_str())
+                            .unwrap_or("File");
+                        missing.push((
+                            id,
+                            tag.into(),
+                            filename
+                                .chars()
+                                .filter(|c| !c.is_control())
+                                .take(120)
+                                .collect(),
+                        ));
+                    }
+                }
+            }
             continue;
         }
         out.push_str(raw);
         out.push('\n');
+    }
+    if !missing.is_empty() {
+        return Err("Choose the missing certificate or key files.".into());
     }
     parse(&out)
 }
@@ -170,6 +233,30 @@ explicit-exit-notify
         assert!(parsed.contains("verify-x509-name openvpn-server name\n"));
         assert!(parsed.contains("key-direction 1\n") && parsed.contains("<pkcs12>"));
         assert!(!parsed.contains("route "));
+        let other = tempfile::tempdir().unwrap();
+        let path = other.path().join("office.ovpn");
+        let mut missing = vec![];
+        assert!(resolve(&path, profile, &Default::default(), &mut missing).is_err());
+        assert_eq!(missing.len(), 2);
+        assert_eq!(missing[0].1, "pkcs12");
+        assert_eq!(missing[1].1, "tls-auth");
+        let mut picks = std::collections::HashMap::new();
+        for (id, _, file) in missing {
+            picks.insert(id, dir.path().join(file).to_str().unwrap().to_string());
+        }
+        assert_eq!(
+            resolve(&path, profile, &picks, &mut vec![]).unwrap(),
+            parsed
+        );
+        assert!(
+            resolve(
+                &path,
+                &format!("{profile}up bad-script\n"),
+                &picks,
+                &mut vec![]
+            )
+            .is_err()
+        );
         assert_eq!(parse(&parsed).unwrap(), parsed);
         for bad in [
             r#""unclosed"#,

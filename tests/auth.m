@@ -86,6 +86,29 @@ static void check_editors(NSWindow *window) {
         assert(editor_input(&length) && length == 0);
     }
     display_editor(
+        1, @{
+            @"name" : @"Office",
+            @"missing" :
+                @[ @[ @"file2", @"pkcs12", @"test.p12" ], @[ @"file3", @"tls-auth", @"test.key" ] ]
+        });
+    assert(editor.window == window && !window.attachedSheet);
+    assert([editor.fields[@"file2"] isKindOfClass:NSButton.class]);
+    editor.fields[@"file2"].toolTip = @"/tmp/demo.p12";
+    editor.fields[@"file3"].toolTip = @"/tmp/demo.key";
+    assert([editor submit]);
+    size_t picked = 0;
+    const void *payload = editor_input(&picked);
+    assert(payload && picked);
+    NSDictionary *files = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:payload
+                                                                                 length:picked]
+                                                          options:0
+                                                            error:nil];
+    assert([files[@"file2"] isEqual:@"/tmp/demo.p12"] &&
+           [files[@"file3"] isEqual:@"/tmp/demo.key"]);
+    editor_reply("Try another file");
+    assert(editor.fields[@"file2"].enabled);
+    cancel_login();
+    display_editor(
         1,
         @{@"name" : @"Example",
           @"rows" : @[ @[ @"line1", @"Server", @"demo.invalid 1194" ] ]});

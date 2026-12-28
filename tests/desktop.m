@@ -17,10 +17,17 @@ int main(void) {
         assert(desktop_rank(first, 2) == 3);
         assert(desktop_rank(second, 2) == 1);
         assert(desktop_rank(first, 0) == 2);
+        assert(desktop_rank(first, 4) == 6);
+        assert(desktop_rank(second, 4) == 5);
+        assert(desktop_rank(first, 0) == 2);
+        assert(desktop_rank(second, 4) == 1);
         assert(desktop_rank(first, 3) == 0 && desktop_rank(second, 3) == 0);
         assert(desktop_change(2, 1) && (desktop_settings() & 2));
         assert(desktop_change(2, 0) && !(desktop_settings() & 2));
         [NSUserDefaults.standardUserDefaults removeObjectForKey:resume];
+        assert(desktop_change(32, 1) && (desktop_settings() & 32));
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:network];
+        assert(physical_network() != UINT64_MAX);
         puts("Sleep events, wake preference, favorites and last profile passed.");
     }
 }

@@ -348,9 +348,11 @@ static NSMutableData *request;
 
 static void display_editor(int kind, NSDictionary *values) {
     NSArray *rows = values[@"rows"];
+    NSArray *missing = values[@"missing"];
     request = nil;
     editor = [[ProfileEditor alloc] initWithFrame:NSMakeRect(0, 0, 358,
-                                                             rows        ? 120 + 54 * rows.count
+                                                             missing     ? 130 + 40 * missing.count
+                                                             : rows      ? 120 + 54 * rows.count
                                                              : kind == 3 ? 174
                                                              : kind == 2 ? 208
                                                              : kind == 0 ? 316
@@ -359,8 +361,8 @@ static void display_editor(int kind, NSDictionary *values) {
     editor.sections = [NSMutableArray array];
     editor.fortinet = kind == 3;
     editor.updating = values != nil;
-    editor.imported = rows != nil;
-    if (!rows && (kind < 2 || kind == 4)) {
+    editor.imported = rows != nil || missing != nil;
+    if (!editor.imported && (kind < 2 || kind == 4)) {
         NSArray *labels = kind == 4   ? @[ @"Connection", @"Advanced" ]
                           : kind == 0 ? @[ @"This Mac", @"Peer", @"Advanced" ]
                                       : @[ @"Server", @"Identity", @"DNS" ];
@@ -374,7 +376,17 @@ static void display_editor(int kind, NSDictionary *values) {
         editor.tabs.segmentDistribution = NSSegmentDistributionFill;
         [editor addSubview:editor.tabs];
     }
-    if (rows) {
+    if (missing) {
+        [editor beginSection];
+        [editor field:@"Connection name" key:@"name" hint:@"Work"];
+        for (NSArray *file in missing) {
+            [editor file:file[1] key:file[0]];
+            NSButton *button = (NSButton *)editor.fields[file[0]];
+            button.title = [@"Choose " stringByAppendingString:file[2]];
+        }
+        [editor note:@"These files were missing or unreadable. Choose each one to complete the "
+                     @"import. Originals stay unchanged."];
+    } else if (rows) {
         [editor beginSection];
         [editor field:@"Connection name" key:@"name" hint:@"Work"];
         for (NSArray *row in rows) {
@@ -408,7 +420,10 @@ static void display_editor(int kind, NSDictionary *values) {
     NSString *title =
         @[ @"WireGuard", @"OpenVPN", @"Work VPN", @"FortiGate · SSL VPN", @"IPsec · IKEv2" ][kind];
     present_editor(
-        values ? [@"Edit " stringByAppendingString:title] : title, editor, editor.first,
+        missing  ? @"Complete OpenVPN import"
+        : values ? [@"Edit " stringByAppendingString:title]
+                 : title,
+        editor, editor.first,
         ^BOOL {
           return [editor submit];
         },

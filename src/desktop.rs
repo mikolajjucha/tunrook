@@ -66,6 +66,7 @@ pub fn receive(
 
 type Receive = extern "C" fn(*mut c_void, *const c_char, *const c_char, u32, u32);
 unsafe extern "C" {
+    fn physical_network() -> u64;
     fn desktop_install();
     fn desktop_power() -> u32;
     fn desktop_settings() -> u32;
@@ -91,6 +92,12 @@ pub struct Desktop {
     pub detail: Option<String>,
     resume: Option<Target>,
     due: Option<Instant>,
+    network: Option<u64>,
+    network_pending: bool,
+    startup: bool,
+    last_retry: Option<Instant>,
+    sleeping: bool,
+    pub history: crate::activity::History,
 }
 impl Desktop {
     pub fn init(&mut self) {
@@ -103,6 +110,11 @@ impl Desktop {
         self.ranks.get(&target.id()).copied().unwrap_or_default()
     }
     pub fn update(&mut self, target: &Target, action: i32) {
+        if action == 4 {
+            for value in self.ranks.values_mut() {
+                *value &= !4;
+            }
+        }
         if action == 2 {
             for value in self.ranks.values_mut() {
                 *value &= !1;
@@ -115,6 +127,8 @@ impl Desktop {
         }
     }
     pub fn cancel(&mut self) {
+        self.network_pending = false;
+        self.startup = false;
         self.resume = None;
         self.due = None;
     }
@@ -127,12 +141,87 @@ impl Desktop {
             stats.source = Some(sample);
         }
     }
+    pub fn launch(&mut self, targets: Vec<Target>) {
+        if let Some(target) = targets.into_iter().find(|t| self.rank(t) & 4 != 0) {
+            self.resume = Some(target);
+            self.startup = true;
+            self.due = Some(Instant::now() + Duration::from_secs(3));
+        }
+    }
+    pub fn pending_label(&self) -> &'static str {
+        if self.startup {
+            "Connecting at launch…"
+        } else if self.network_pending && self.network == Some(0) {
+            "Waiting for network…"
+        } else {
+            "Reconnecting…"
+        }
+    }
+    fn network_event(&mut self, signature: u64, active: Option<Target>, now: Instant) {
+        if signature == u64::MAX {
+            return;
+        }
+        let previous = self.network.replace(signature);
+        if previous.is_none()
+            || previous == Some(signature)
+            || self.settings & 32 == 0
+            || self.sleeping
+            || self.startup
+        {
+            return;
+        }
+        if !self.network_pending
+            && self.resume.is_none()
+            && self.stats.as_ref().is_some_and(|s| s.confirmed)
+            && active.is_some()
+        {
+            self.resume = active;
+            self.network_pending = true;
+        }
+        if self.network_pending {
+            self.due = (signature != 0).then_some(now + Duration::from_secs(3));
+        }
+    }
     pub fn starting(&mut self) {
         self.cancel();
         self.stats = Some(Stats::new(snapshot()));
     }
-    pub fn finished(&mut self, failed: bool) {
-        if failed && self.due.is_some() {
+    pub fn finished(&mut self, target: &Target, error: Option<&std::io::Error>, stopped: bool) {
+        let failed = error.is_some();
+        let lost = error.is_some_and(|e| e.kind() == std::io::ErrorKind::ConnectionAborted);
+        let cause = crate::activity::diagnose(
+            error.map(ToString::to_string).as_deref(),
+            stopped,
+            self.resume.is_some(),
+        );
+        if let Some(stats) = self.stats.as_ref() {
+            let bytes = match &stats.source {
+                Some(Sample::SecurityAssociation(_, rx, tx)) => Some((*rx, *tx)),
+                _ => stats.link.as_ref().map(|_| stats.total),
+            };
+            self.history.record(
+                target,
+                cause,
+                stats.started.map(|s| s.elapsed().as_secs()),
+                bytes,
+            );
+        }
+        // An engine may notice a lost connection before the next physical link sample.
+        if failed
+            && !stopped
+            && self.settings & 32 != 0
+            && lost
+            && self.resume.is_none()
+            && self.stats.as_ref().is_some_and(|s| s.confirmed)
+            && self
+                .last_retry
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+        {
+            self.network_pending = true;
+            self.resume = Some(target.clone());
+            self.due = (self.network != Some(0)).then(|| Instant::now() + Duration::from_secs(3));
+        }
+        if failed && (!lost || stopped) {
             self.cancel();
         }
         if self.stats.take().is_some_and(|s| s.confirmed) && self.resume.is_none() {
@@ -195,7 +284,9 @@ impl Desktop {
     pub fn change(&mut self, bit: u32) -> bool {
         let ok = unsafe { desktop_change(bit, (self.settings & bit == 0).into()) != 0 };
         self.settings = unsafe { desktop_settings() };
-        if self.settings & 2 == 0 {
+        if (self.network_pending && self.settings & 32 == 0)
+            || (!self.startup && !self.network_pending && self.settings & 2 == 0)
+        {
             self.cancel();
         }
         ok
@@ -212,12 +303,18 @@ impl Dashboard {
             list.extend(names.iter().map(|n| Target::Imported(kind, n.clone())));
         }
         list.extend(self.gateways.iter().cloned().map(Target::OpenConnect));
-        list.sort_by_key(|t| std::cmp::Reverse(self.desktop.rank(t)));
+        list.sort_by_key(|t| std::cmp::Reverse(self.desktop.rank(t) & 3));
         list
     }
     pub fn desktop_tick(&mut self, tick: u32, cx: &mut Context<Self>) {
         let power = unsafe { desktop_power() };
-        if power != 0 {
+        if power & 1 != 0 {
+            self.desktop.sleeping = true;
+        }
+        if power & 2 != 0 {
+            self.desktop.sleeping = false;
+        }
+        if power != 0 && !self.desktop.network_pending && !self.desktop.startup {
             let active = self
                 .session
                 .as_ref()
@@ -234,14 +331,51 @@ impl Dashboard {
                 cx.notify();
             }
         }
+        if self.desktop.settings & 32 != 0
+            && !self.desktop.sleeping
+            && (tick.is_multiple_of(4) || power != 0)
+        {
+            let active = self
+                .session
+                .as_ref()
+                .filter(|s| s.status != "Stopping…")
+                .map(|s| s.gateway.clone());
+            self.desktop
+                .network_event(unsafe { physical_network() }, active, Instant::now());
+        }
+        if self.desktop.network_pending
+            && !self.desktop.sleeping
+            && self.desktop.due.is_some_and(|d| Instant::now() >= d)
+            && let Some(s) = self.session.as_mut()
+            && s.status != "Stopping…"
+        {
+            menu::cancel_prompt();
+            if let Err(e) = s.stop() {
+                self.desktop.cancel();
+                self.error = Some(e.to_string());
+            }
+            cx.notify();
+        }
         if tick.is_multiple_of(4) && (self.show_system || self.desktop.ready()) {
             self.desktop.refresh();
             cx.notify();
         }
         if !self.editing && self.session.is_none() {
-            if self.desktop.due.is_some_and(|d| Instant::now() >= d)
+            if self.desktop.startup && FILES.with_borrow(|q| !q.is_empty()) {
+                self.desktop.cancel();
+            }
+            if !self.desktop.sleeping
+                && self.desktop.due.is_some_and(|d| Instant::now() >= d)
                 && let Some(target) = self.desktop.resume.take()
             {
+                if self.desktop.network_pending {
+                    self.desktop.last_retry = Some(Instant::now());
+                }
+                self.desktop.history.event(if self.desktop.startup {
+                    "Auto-connect at launch"
+                } else {
+                    "Reconnecting"
+                });
                 self.desktop.cancel();
                 if self.targets().contains(&target) {
                     self.toggle(target, cx);
@@ -259,7 +393,7 @@ impl Dashboard {
         }
     }
     pub fn waiting(&self) -> bool {
-        self.desktop.due.is_some() && self.session.is_none()
+        (self.desktop.network_pending || self.desktop.due.is_some()) && self.session.is_none()
     }
 }
 
@@ -307,7 +441,7 @@ struct Stats {
     last: (u32, u32),
     total: (u64, u64),
 }
-fn amount(n: u64) -> String {
+pub fn amount(n: u64) -> String {
     let mut v = n as f64;
     for unit in ["B", "KB", "MB", "GB"] {
         if v < 1000. || unit == "GB" {
@@ -430,6 +564,55 @@ mod tests {
             Sample::SecurityAssociation(None, 11, 22)
         );
         assert!(receive(&mut client, &tx).is_err());
+    }
+    #[test]
+    fn startup_only_for_selected_profile() {
+        let mut d = Desktop::default();
+        let target = Target::Imported(Kind::OpenVpn, "Office".into());
+        d.launch(vec![target.clone()]);
+        assert!(d.resume.is_none());
+        d.ranks.insert(target.id(), 4);
+        d.launch(vec![target.clone()]);
+        assert!(d.startup && d.resume == Some(target));
+        d.cancel();
+        assert!(d.due.is_none() && d.resume.is_none());
+    }
+    #[test]
+    fn reconnect_waits_for_network_and_respects_stop() {
+        let mut d = Desktop {
+            settings: 32,
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let target = Target::Imported(Kind::OpenVpn, "Office".into());
+        let mut stats = Stats::new(None);
+        stats.confirmed = true;
+        d.stats = Some(stats);
+        d.network_event(10, Some(target.clone()), now);
+        assert!(d.resume.is_none());
+        d.network_event(0, Some(target.clone()), now);
+        assert!(d.network_pending && d.due.is_none());
+        d.network_event(20, Some(target.clone()), now);
+        assert_eq!(d.due, Some(now + Duration::from_secs(3)));
+        d.cancel();
+        d.network_event(20, None, now);
+        assert!(d.resume.is_none());
+        d.finished(
+            &target,
+            Some(&std::io::Error::new(
+                std::io::ErrorKind::ConnectionAborted,
+                "The VPN tunnel ended.",
+            )),
+            false,
+        );
+        assert!(d.network_pending);
+        d.cancel();
+        d.finished(
+            &target,
+            Some(&std::io::Error::other("Authentication failed.")),
+            false,
+        );
+        assert!(d.resume.is_none());
     }
     #[test]
     fn local_documents_only() {

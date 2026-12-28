@@ -2,6 +2,16 @@
 
 [Back to Tunrook](../README.md) · [IPsec](#ipsec) · [OpenVPN](#openvpn) · [WireGuard](#wireguard) · [OpenConnect](#openconnect) · [System VPN](#system-vpn)
 
+## Daily use in 0.5.0
+
+The following changes are in the source build. The 0.4.0 installers still use separate Edit and × controls.
+
+- **Import missing files.** If Tunrook cannot read a relative OpenVPN certificate or key, the import form lists the missing files together. Click each filename to choose its replacement, check the profile name and save. Only pick files you trust. Cancelling leaves the original files untouched.
+- **Profile actions.** While disconnected, click **•••** or right-click a profile. Choose **Edit**, **Remove** or **Connect at launch**. Selecting a startup profile replaces the previous selection. Choose **Disable auto-connect** to turn it off. A three-second delay lets you cancel. Launching with a configuration file skips automatic startup. Turn on **Launch at login** separately to run Tunrook at macOS login.
+- **Reconnect on network change** is optional. Tunrook watches local addresses on active physical network interfaces. After an address change it waits three seconds for the network to settle before restarting a previously confirmed tunnel. When offline, it waits for an address to return. A same-address Wi-Fi change may go undetected. OpenConnect and IPsec can also retry a reported tunnel loss. Stop cancels a pending restart. A new login or administrator prompt may appear.
+- **Activity** shows up to 25 completed connection attempts and 80 recent status events for the current app run. Duration and transfer appear when available. Choose **Copy diagnostics** to copy this history and app version. The report excludes raw engine output, names, addresses and credentials. Review the timestamps before sharing. **Clear** removes the in-app history. It does not erase the clipboard.
+- **Settings → Check for updates** contacts the public GitHub releases API on demand, including previews. **View release** opens the release in your browser. Installation is manual.
+
 ## Daily use in 0.4.0
 
 - In Finder, use **Open With → Tunrook** for trusted OpenVPN `.ovpn` or WireGuard `.conf` files. Double-click if Tunrook is the selected app. This imports a copy without connecting or changing the original file.
@@ -51,7 +61,7 @@ For manual setup, choose **+ New VPN → OpenVPN**.
 
 <img src="images/openvpn.png" width="370" alt="OpenVPN Identity tab with certificate and TLS key pickers">
 
-Already have a profile? Choose **Import configuration** (.ovpn) and select a trusted UTF-8 client profile. The filename becomes the profile name. **×** removes the saved copy from the macOS login Keychain. WireGuard and OpenVPN can use the same name.
+Already have a profile? Choose **Import configuration** (.ovpn) and select a trusted UTF-8 client profile. The filename becomes the profile name. **••• → Remove** removes the saved copy from the macOS login Keychain. WireGuard and OpenVPN can use the same name.
 
 ### Certificates and keys
 
@@ -100,7 +110,7 @@ For a single peer, choose **+ New VPN → WireGuard**. In **This Mac**, name the
 
 <img src="images/wireguard.png" width="370" alt="WireGuard device address, private key and optional DNS fields">
 
-For multiple peers or an existing file, click **Import configuration** (.conf) and select a trusted WireGuard client configuration. Tunrook uses the filename as the profile name and stores the validated configuration in your macOS login Keychain. It leaves the original file untouched. Duplicate names are rejected. Use **×** to remove a saved profile.
+For multiple peers or an existing file, click **Import configuration** (.conf) and select a trusted WireGuard client configuration. Tunrook uses the filename as the profile name and stores the validated configuration in your macOS login Keychain. It leaves the original file untouched. Duplicate names are rejected. Use **••• → Remove** to remove a saved profile.
 
 - Supports IPv4 and IPv6, multiple peers, DNS, MTU, split and default routes, preshared keys and keepalive. Supply an interface address and private key, a public key and allowed IPs for each peer, and at least one endpoint.
 - Only UTF-8 files up to 256 KB are accepted. Shell hooks, SaveConfig and unsupported settings are rejected. Review DNS and routes before connecting.

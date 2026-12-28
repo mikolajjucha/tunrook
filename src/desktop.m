@@ -9,6 +9,8 @@
 static NSString *const alerts = @"TunnelNotifications";
 static NSString *const dock = @"HideDock";
 static NSString *const resume = @"ReconnectOnWake";
+static NSString *const network = @"ReconnectOnNetwork";
+static NSString *const startup = @"StartupProfile";
 static unsigned power;
 static BOOL bundled(void);
 @interface TunnelAlerts : NSObject <UNUserNotificationCenterDelegate>
@@ -62,9 +64,9 @@ unsigned desktop_settings(void) {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     SMAppServiceStatus login =
         bundled() ? SMAppService.mainAppService.status : SMAppServiceStatusNotRegistered;
-    return (login == SMAppServiceStatusEnabled ? 1 : 0) | ([d boolForKey:resume] ? 2 : 0) |
-           ([d boolForKey:alerts] ? 4 : 0) | ([d boolForKey:dock] ? 8 : 0) |
-           (login == SMAppServiceStatusRequiresApproval ? 16 : 0);
+    return ([d boolForKey:network] ? 32 : 0) | (login == SMAppServiceStatusEnabled ? 1 : 0) |
+           ([d boolForKey:resume] ? 2 : 0) | ([d boolForKey:alerts] ? 4 : 0) |
+           ([d boolForKey:dock] ? 8 : 0) | (login == SMAppServiceStatusRequiresApproval ? 16 : 0);
 }
 int desktop_change(unsigned bit, int on) {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
@@ -102,6 +104,9 @@ int desktop_change(unsigned bit, int on) {
                                     });
                               }];
         return 1;
+    case 32:
+        [d setBool:on forKey:network];
+        return 1;
     case 8:
         policy(on);
         [d setBool:on forKey:dock];
@@ -137,12 +142,21 @@ int desktop_rank(const char *key, int update) {
         [d setBool:![d boolForKey:star] forKey:star];
     if (update == 2)
         [d setObject:ID forKey:@"LastConnected"];
+    if (update == 4) {
+        if ([[d stringForKey:startup] isEqual:ID])
+            [d removeObjectForKey:startup];
+        else
+            [d setObject:ID forKey:startup];
+    }
     if (update == 3) {
+        if ([[d stringForKey:startup] isEqual:ID])
+            [d removeObjectForKey:startup];
         [d removeObjectForKey:star];
         if ([[d stringForKey:@"LastConnected"] isEqual:ID])
             [d removeObjectForKey:@"LastConnected"];
     }
-    return ([d boolForKey:star] ? 2 : 0) | ([[d stringForKey:@"LastConnected"] isEqual:ID] ? 1 : 0);
+    return ([[d stringForKey:startup] isEqual:ID] ? 4 : 0) | ([d boolForKey:star] ? 2 : 0) |
+           ([[d stringForKey:@"LastConnected"] isEqual:ID] ? 1 : 0);
 }
 
 typedef void (*Receive)(void *, const char *, const char *, uint32_t, uint32_t);
@@ -169,4 +183,28 @@ int tunnel_interfaces(void *ctx, Receive receive) {
     }
     freeifaddrs(list);
     return 1;
+}
+
+// Only observe physical links. A VPN adding its own utun must never trigger a restart.
+uint64_t physical_network(void) {
+    struct ifaddrs *list = NULL;
+    if (getifaddrs(&list))
+        return UINT64_MAX;
+    uint64_t signature = 0;
+    for (struct ifaddrs *p = list; p; p = p->ifa_next) {
+        if (!p->ifa_addr || strncmp(p->ifa_name, "en", 2) || !(p->ifa_flags & IFF_UP) ||
+            !(p->ifa_flags & IFF_RUNNING))
+            continue;
+        if (p->ifa_addr->sa_family == AF_INET) {
+            uint32_t ip = ntohl(((struct sockaddr_in *)p->ifa_addr)->sin_addr.s_addr);
+            if (ip && (ip >> 16) != 0xa9fe)
+                signature += ((uint64_t)if_nametoindex(p->ifa_name) << 32) | ip;
+        } else if (p->ifa_addr->sa_family == AF_INET6) {
+            struct in6_addr *ip = &((struct sockaddr_in6 *)p->ifa_addr)->sin6_addr;
+            if (!IN6_IS_ADDR_LINKLOCAL(ip) && !IN6_IS_ADDR_UNSPECIFIED(ip))
+                signature |= 1ULL << 63;
+        }
+    }
+    freeifaddrs(list);
+    return signature;
 }

@@ -118,7 +118,12 @@ pub fn connect(
                         "IKEv2 could not connect. Check the gateway, network and credentials.",
                     ));
                 }
-                b'L' => return Err(io::Error::other("The IPsec tunnel was lost.")),
+                b'L' => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::ConnectionAborted,
+                        "The IPsec tunnel was lost.",
+                    ));
+                }
                 b'E' => {
                     return Err(io::Error::other(
                         "IPsec cleanup failed. Check the tunnel before reconnecting.",
