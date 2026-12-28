@@ -1,4 +1,5 @@
 #import "login.h"
+#import <QuartzCore/QuartzCore.h>
 
 static __weak NSWindow *host;
 
@@ -280,11 +281,13 @@ int reduce_motion(void) {
 void reveal_view(NSView *view) {
     if (reduce_motion())
         return;
-    view.alphaValue = 0;
-    [NSAnimationContext
-        runAnimationGroup:^(NSAnimationContext *context) {
-          context.duration = 0.15;
-          view.animator.alphaValue = 1;
-        }
-        completionHandler:nil];
+    // Keep the model visible even if AppKit skips the animation during activation.
+    view.wantsLayer = YES;
+    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue = @0;
+    fade.toValue = @1;
+    fade.duration = 0.15;
+    [view.layer addAnimation:fade forKey:@"reveal"];
 }
+
+void accept_page(NSView *body) { if (page.body == body) [page.primary performClick:nil]; }

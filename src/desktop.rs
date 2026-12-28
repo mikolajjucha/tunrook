@@ -68,6 +68,7 @@ pub fn receive(
 
 type Receive = extern "C" fn(*mut c_void, *const c_char, *const c_char, u32, u32);
 unsafe extern "C" {
+    fn quick_enable(on: i32) -> i32;
     fn physical_network() -> u64;
     fn desktop_install();
     fn desktop_power() -> u32;
@@ -79,6 +80,19 @@ unsafe extern "C" {
 }
 
 impl Target {
+    pub fn title(&self) -> String {
+        match self {
+            Self::OpenConnect(g) => format!("{} · {}", g.display_name(), g.label()),
+            Self::Imported(k, n) => format!(
+                "{n} · {}",
+                match k {
+                    Kind::Ipsec => "IPsec",
+                    Kind::WireGuard => "WireGuard",
+                    Kind::OpenVpn => "OpenVPN",
+                }
+            ),
+        }
+    }
     pub fn id(&self) -> String {
         match self {
             Self::Imported(k, n) => format!("{}:{n}", *k as i32),
@@ -92,6 +106,8 @@ pub struct Desktop {
     ranks: HashMap<String, i32>,
     stats: Option<Stats>,
     pub detail: Option<String>,
+    traffic: VecDeque<u64>,
+    last_bytes: Option<(u64, Instant)>,
     resume: Option<Target>,
     due: Option<Instant>,
     network: Option<u64>,
@@ -105,6 +121,9 @@ impl Desktop {
     pub fn init(&mut self) {
         unsafe {
             desktop_install();
+            if desktop_settings() & 64 != 0 && quick_enable(1) == 0 {
+                desktop_change(64, 0);
+            }
             self.settings = desktop_settings();
         }
     }
@@ -193,6 +212,8 @@ impl Desktop {
     }
     pub fn starting(&mut self) {
         self.cancel();
+        self.traffic.clear();
+        self.last_bytes = None;
         self.stats = Some(Stats::new(snapshot()));
     }
     pub fn finished(&mut self, target: &Target, error: Option<&std::io::Error>, stopped: bool) {
@@ -239,6 +260,10 @@ impl Desktop {
         self.detail = None;
     }
     pub fn observed(&mut self, status: &str, target: Target) {
+        if status == "Waiting for one-time code…" {
+            self.cancel();
+            unsafe { desktop_notice(3) };
+        }
         let Some(stats) = self.stats.as_mut() else {
             return;
         };
@@ -288,6 +313,17 @@ impl Desktop {
                 .unwrap_or_else(|| "Interface not identified".into()),
         })
     }
+    pub fn offline(&self) -> bool {
+        self.network == Some(0)
+    }
+    pub fn asleep(&self) -> bool {
+        self.sleeping
+    }
+    pub fn confirmed(&self) -> bool {
+        self.stats
+            .as_ref()
+            .is_some_and(|s| s.confirmed && s.visible)
+    }
     fn ready(&self) -> bool {
         self.stats.as_ref().is_some_and(|s| s.visible)
     }
@@ -298,9 +334,44 @@ impl Desktop {
             && let Some(start) = stats.started
         {
             self.detail = Some(stats.display(start.elapsed().as_secs(), snapshot()));
+            let total = match stats.source {
+                Some(Sample::SecurityAssociation(_, rx, tx)) => rx.saturating_add(tx),
+                _ if stats.link.is_some() => stats.total.0.saturating_add(stats.total.1),
+                _ => return,
+            };
+            self.record_traffic(total, Instant::now());
         }
     }
+    fn record_traffic(&mut self, total: u64, now: Instant) {
+        if let Some((previous, at)) = self.last_bytes.replace((total, now)) {
+            let delta = now.duration_since(at).as_secs_f64();
+            if delta > 5. || total < previous {
+                self.traffic.clear();
+                return;
+            }
+            if delta > 0. {
+                self.traffic
+                    .push_back(((total - previous) as f64 / delta) as u64);
+                if self.traffic.len() > 32 {
+                    self.traffic.pop_front();
+                }
+            }
+        }
+    }
+    pub fn chart(&self) -> Option<(String, Vec<u8>)> {
+        let last = *self.traffic.back()?;
+        let peak = self.traffic.iter().copied().max().unwrap_or(1).max(1);
+        let bars = self
+            .traffic
+            .iter()
+            .map(|n| (n.saturating_mul(20) / peak) as u8)
+            .collect();
+        Some((format!("{} / s", amount(last)), bars))
+    }
     pub fn change(&mut self, bit: u32) -> bool {
+        if bit == 64 && unsafe { quick_enable((self.settings & 64 == 0).into()) } == 0 {
+            return false;
+        }
         let ok = unsafe { desktop_change(bit, (self.settings & bit == 0).into()) != 0 };
         self.settings = unsafe { desktop_settings() };
         if (self.network_pending && self.settings & 32 == 0)
@@ -340,7 +411,7 @@ impl Dashboard {
             let active = self
                 .session
                 .as_ref()
-                .filter(|s| s.status != "Stopping…")
+                .filter(|s| !matches!(s.status, "Stopping…" | "Waiting for one-time code…"))
                 .map(|s| s.gateway.clone());
             if self.desktop.power_event(power, active, Instant::now())
                 && let Some(session) = self.session.as_mut()
@@ -353,14 +424,14 @@ impl Dashboard {
                 cx.notify();
             }
         }
-        if self.desktop.settings & 32 != 0
+        if (self.desktop.settings & 32 != 0 || self.recovery.waiting())
             && !self.desktop.sleeping
             && (tick.is_multiple_of(4) || power != 0)
         {
             let active = self
                 .session
                 .as_ref()
-                .filter(|s| s.status != "Stopping…")
+                .filter(|s| !matches!(s.status, "Stopping…" | "Waiting for one-time code…"))
                 .map(|s| s.gateway.clone());
             self.desktop
                 .network_event(unsafe { physical_network() }, active, Instant::now());
@@ -425,7 +496,8 @@ impl Dashboard {
         }
     }
     pub fn waiting(&self) -> bool {
-        (self.desktop.network_pending || self.desktop.due.is_some()) && self.session.is_none()
+        (self.recovery.waiting() || self.desktop.network_pending || self.desktop.due.is_some())
+            && self.session.is_none()
     }
 }
 
@@ -556,6 +628,16 @@ fn summary(clock: String, address: String, rx: u64, tx: u64) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn rate_uses_elapsed_time_and_clears_after_sleep() {
+        let mut d = Desktop::default();
+        let now = Instant::now();
+        d.record_traffic(100, now);
+        d.record_traffic(300, now + Duration::from_secs(2));
+        assert_eq!(d.chart(), Some(("100 B / s".into(), vec![20])));
+        d.record_traffic(400, now + Duration::from_secs(30));
+        assert!(d.chart().is_none());
+    }
+    #[test]
     fn wake_only_once_for_confirmed_session() {
         let mut d = Desktop::default();
         let now = Instant::now();
@@ -608,6 +690,17 @@ mod tests {
         assert!(d.startup && d.resume == Some(target));
         d.cancel();
         assert!(d.due.is_none() && d.resume.is_none());
+    }
+    #[test]
+    fn mfa_interrupts_pending_network_restart() {
+        let mut d = Desktop {
+            network_pending: true,
+            resume: Some(Target::Imported(Kind::OpenVpn, "test".into())),
+            due: Some(Instant::now()),
+            ..Default::default()
+        };
+        d.observed("Waiting for one-time code…", d.resume.clone().unwrap());
+        assert!(!d.network_pending && d.resume.is_none() && d.due.is_none());
     }
     #[test]
     fn reconnect_waits_for_network_and_respects_stop() {

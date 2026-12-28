@@ -104,3 +104,24 @@ int ipsec_prompt(const char *profile, char *password, size_t capacity, void *ent
     return signin_prompt("IPsec · IKEv2", profile, "EAP password", NULL, password, capacity, entry,
                          1);
 }
+
+// A one-time response is deliberately separate from the reusable credential.
+int ovpn_code(const char *profile, char *out, size_t capacity) {
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block int answer = 0;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      NSView *body = [[NSView alloc] initWithFrame:NSMakeRect(0,0,336,64)];
+      NSTextField *field = signin_field(body, @"One-time code", 6, YES);
+      present_page(@"OpenVPN · Verification", @(profile), body, field, @"Continue", ^(BOOL ok) {
+        if (ok) {
+            NSString *value = field.stringValue;
+            answer = value.length && [value getCString:out maxLength:capacity encoding:NSUTF8StringEncoding]
+                && strlen(out)==[value lengthOfBytesUsingEncoding:NSUTF8StringEncoding] ? 1 : -1;
+        }
+        field.stringValue = @"";
+        dispatch_semaphore_signal(done);
+      });
+    });
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    return answer;
+}

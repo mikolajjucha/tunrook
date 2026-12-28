@@ -14,3 +14,5 @@ void present_editor(NSString *title, NSView *body, NSView *focus, BOOL (^submit)
 void page_action(NSView *body, NSString *title);
 void page_error(NSView *body, NSString *message);
 void reveal_view(NSView *view);
+
+void accept_page(NSView *body);

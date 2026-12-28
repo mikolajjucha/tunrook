@@ -139,9 +139,12 @@ impl Fields {
             "client\ndev tun\nnobind\nproto {proto}\nremote {host} {port}"
         )
         .unwrap();
-        let login = self.get("login") == "1";
+        let login = matches!(self.get("login"), "1" | "2");
         if login {
             config.push_str("auth-user-pass\n");
+            if self.get("login") == "2" {
+                config.push_str("static-challenge OTP 0\n");
+            }
         }
         if self.get("ca").is_empty() && self.get("pkcs12").is_empty() {
             return Err("Choose a CA certificate or PKCS#12 in Identity.".into());

@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 pub const SPLIT_DNS: &str = "Connected · Split DNS";
 pub const CONNECTED_DNS: &str = "Connected · VPN DNS";
 unsafe extern "C" {
+    fn ovpn_code(profile: *const c_char, out: *mut c_char, capacity: usize) -> i32;
     fn ovpn_prompt(
         profile: *const c_char,
         login: i32,
@@ -99,16 +100,43 @@ pub fn connect(
                 b'S' => CONNECTED_DNS,
                 b'P' => SPLIT_DNS,
                 b'R' => "Reconnecting…",
-                b'A' | b'K' => {
+                b'L' => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::ConnectionAborted,
+                        "OpenVPN tunnel was lost.",
+                    ));
+                }
+                b'M' | b'A' | b'K' => {
                     if stopping
                         || !prompt(
                             &mut stream,
                             &name,
-                            event[0] == b'A',
-                            if event[0] == b'A' { &login } else { &key },
+                            event[0] != b'K',
+                            if event[0] != b'K' { &login } else { &key },
                         )?
                     {
                         return Ok(());
+                    }
+                    if event[0] == b'M' {
+                        let _ = tx.send("Waiting for one-time code…");
+                        let mut otp = Zeroizing::new([0u8; 129]);
+                        let profile = CString::new(name.as_str())?;
+                        match unsafe {
+                            ovpn_code(profile.as_ptr(), otp.as_mut_ptr().cast(), otp.len())
+                        } {
+                            0 => return Ok(()),
+                            1 => send(
+                                &mut stream,
+                                CStr::from_bytes_until_nul(&otp[..])
+                                    .map_err(|_| io::ErrorKind::InvalidData)?
+                                    .to_bytes(),
+                            )?,
+                            _ => {
+                                return Err(io::Error::other(
+                                    "Enter a one-time code of 1–128 bytes.",
+                                ));
+                            }
+                        }
                     }
                     "Authenticating…"
                 }

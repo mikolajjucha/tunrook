@@ -124,6 +124,7 @@ static int challenge(void *data, struct oc_auth_form *form) {
       NSString *info = [lines componentsJoinedByString:@"\n"];
       NSString *detail =
           info.length > 500 ? [[info substringToIndex:500] stringByAppendingString:@"…"] : info;
+      BOOL needsCode = NO;
       NSMutableArray<NSControl *> *controls = [NSMutableArray array];
       NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 336, count * 62)];
       for (struct oc_form_opt *o = form->opts; o; o = o->next) {
@@ -153,6 +154,9 @@ static int challenge(void *data, struct oc_auth_form *form) {
               control = menu;
           } else {
               NSString *identity = [NSString stringWithFormat:@"%@ %@", text(o->name), label];
+              if ([identity rangeOfString:@"otp|passcode|token|verification|one.time|authenticator"
+                  options:NSRegularExpressionSearch|NSCaseInsensitiveSearch].location != NSNotFound)
+                  needsCode = YES;
               BOOL userField =
                   [identity rangeOfString:@"user|login|email|account|domain|realm"
                                   options:NSRegularExpressionSearch | NSCaseInsensitiveSearch]
@@ -172,6 +176,8 @@ static int challenge(void *data, struct oc_auth_form *form) {
           [controls addObject:control];
           [box addSubview:control];
       }
+      if (needsCode)
+          [NSNotificationCenter.defaultCenter postNotificationName:@"TunrookNeedsCode" object:nil];
       present_page(title, detail, box, controls.firstObject, @"Continue", ^(BOOL accepted) {
         if (accepted) {
             answer = OC_FORM_RESULT_OK;

@@ -319,6 +319,54 @@ impl Dashboard {
                     .text_color(rgb(MUTED))
                     .child("This run only · No names, addresses or credentials."),
             );
+        page = page.child(heading("Connection timeline"));
+        if h.events.is_empty() {
+            page = page.child(
+                div()
+                    .p_3()
+                    .text_color(rgb(MUTED))
+                    .child("No connection attempts yet."),
+            );
+        }
+        for (i, event) in h.events.iter().enumerate() {
+            let (time, label) = event.split_once("  ").unwrap_or(("", event));
+            let color = if label.starts_with("Connected") || label == "Service reachable again" {
+                GREEN
+            } else if label.contains("failed")
+                || label.contains("unreachable")
+                || label.contains("interrupted")
+            {
+                AMBER
+            } else if i == 0 {
+                BLUE
+            } else {
+                MUTED
+            };
+            page = page.child(
+                div()
+                    .px_3()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(MUTED))
+                            .child(time.to_owned()),
+                    )
+                    .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(rgb(color)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .py_1()
+                            .text_size(px(12.))
+                            .child(label.to_owned()),
+                    ),
+            );
+        }
+        if !h.entries.is_empty() {
+            page = page.child(heading("Session summaries"));
+        }
         for (row, cause) in &h.entries {
             page = page.child(
                 div()
@@ -340,18 +388,6 @@ impl Dashboard {
                         r.child(div().text_color(rgb(MUTED)).child(cause.hint()))
                     }),
             );
-        }
-        page = page.child(heading("Connection log"));
-        if h.events.is_empty() {
-            page = page.child(
-                div()
-                    .p_3()
-                    .text_color(rgb(MUTED))
-                    .child("No connection attempts yet."),
-            );
-        }
-        for event in &h.events {
-            page = page.child(div().px_3().py_1().child(event.clone()));
         }
         page.into_any_element()
     }

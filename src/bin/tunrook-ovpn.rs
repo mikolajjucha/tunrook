@@ -53,6 +53,23 @@ fn credential(stream: &mut UnixStream, mgmt: &mut UnixStream, command: &[u8]) ->
     msg.extend_from_slice(b"\"\n");
     mgmt.write_all(&msg)
 }
+fn challenge(ui: &mut UnixStream, mgmt: &mut UnixStream) -> io::Result<()> {
+    use base64::prelude::*;
+    ui.write_all(b"M")?;
+    credential(ui, mgmt, b"username \"Auth\"")?;
+    let password = receive(ui, 512)?;
+    let code = receive(ui, 128)?;
+    if password.iter().chain(code.iter()).any(u8::is_ascii_control) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut msg = Zeroizing::new(String::with_capacity(1024));
+    msg.push_str("password \"Auth\" \"SCRV1:");
+    BASE64_STANDARD.encode_string(&password[..], &mut msg);
+    msg.push(':');
+    BASE64_STANDARD.encode_string(&code[..], &mut msg);
+    msg.push_str("\"\n");
+    mgmt.write_all(msg.as_bytes())
+}
 fn stopped(ui: &UnixStream) -> bool {
     let mut fd = libc::pollfd {
         fd: ui.as_raw_fd(),
@@ -121,6 +138,11 @@ fn supervise_with<T>(
             ui.write_all(b"A")?;
             credential(ui, &mut mgmt, b"username \"Auth\"")?;
             credential(ui, &mut mgmt, b"password \"Auth\"")?;
+        } else if line
+            .strip_prefix(">PASSWORD:Need 'Auth' username/password SC:")
+            .is_some_and(|s| s.starts_with("0,") || s.starts_with("1,"))
+        {
+            challenge(ui, &mut mgmt)?;
         } else if line == ">PASSWORD:Need 'Private Key' password" {
             ui.write_all(b"K")?;
             credential(ui, &mut mgmt, b"password \"Private Key\"")?;
@@ -171,7 +193,21 @@ fn supervise_with<T>(
                     drop(resolver.take());
                     ui.write_all(b"R")?;
                 }
-                "EXITING" => return Err(io::ErrorKind::ConnectionAborted.into()),
+                "EXITING" => {
+                    if matches!(
+                        line.split(',').nth(2),
+                        Some(
+                            "ping-restart"
+                                | "ping-exit"
+                                | "connection-reset"
+                                | "tls-timeout"
+                                | "transport-error"
+                        )
+                    ) {
+                        ui.write_all(b"L")?;
+                    }
+                    return Err(io::ErrorKind::ConnectionAborted.into());
+                }
                 _ => {}
             }
         }
@@ -360,6 +396,27 @@ mod tests {
     }
 
     #[test]
+    fn static_code_is_framed_separately() {
+        let (mut ui, mut helper) = pair();
+        let (mut server, mgmt) = pair();
+        let worker = thread::spawn(move || supervise_with::<()>(&mut helper, mgmt, || Ok(None)));
+        writeln!(server, ">PASSWORD:Need 'Auth' username/password SC:0,OTP").unwrap();
+        let mut code = [0];
+        ui.read_exact(&mut code).unwrap();
+        assert_eq!(&code, b"M");
+        frame(&mut ui, b"user");
+        frame(&mut ui, b"bar");
+        frame(&mut ui, b"8675309");
+        let mut lines = BufReader::new(server.try_clone().unwrap()).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), "username \"Auth\" \"user\"");
+        assert_eq!(
+            lines.next().unwrap().unwrap(),
+            "password \"Auth\" \"SCRV1:YmFy:ODY3NTMwOQ==\""
+        );
+        drop(ui);
+        assert!(worker.join().unwrap().is_ok());
+    }
+    #[test]
     fn management_conversation() {
         let (mut ui, mut helper) = pair();
         let (mut server, mgmt) = pair();
@@ -399,27 +456,29 @@ mod tests {
     #[test]
     #[ignore = "requires Homebrew OpenVPN, stops at login before sending credentials"]
     fn installed_client_requests_login() {
-        let (mut ui, mut helper) = pair();
-        let pem = std::fs::read_to_string("/etc/ssl/cert.pem").unwrap();
-        let ca = pem
-            .split_once("-----BEGIN CERTIFICATE-----")
-            .unwrap()
-            .1
-            .split_once("-----END CERTIFICATE-----")
-            .unwrap()
-            .0;
-        let profile = format!(
-            "client\ndev tun\nproto udp\nnobind\nremote 127.0.0.1 1\nauth-user-pass\n<ca>\n-----BEGIN CERTIFICATE-----{ca}-----END CERTIFICATE-----\n</ca>\n"
-        );
-        frame(&mut ui, profile.as_bytes());
-        let worker = thread::spawn(move || run(&mut helper, ovpn_config::binary().unwrap()));
-        let mut code = [0];
-        let result = ui.read_exact(&mut code);
-        drop(ui);
-        let outcome = worker.join().unwrap();
-        assert!(
-            result.is_ok() && code == *b"A",
-            "result={result:?}, helper={outcome:?}"
-        );
+        for (extra, expected) in [("", b'A'), ("static-challenge \"Enter code\" 0\n", b'M')] {
+            let (mut ui, mut helper) = pair();
+            let pem = std::fs::read_to_string("/etc/ssl/cert.pem").unwrap();
+            let ca = pem
+                .split_once("-----BEGIN CERTIFICATE-----")
+                .unwrap()
+                .1
+                .split_once("-----END CERTIFICATE-----")
+                .unwrap()
+                .0;
+            let profile = format!(
+                "client\ndev tun\nproto udp\nnobind\nremote 127.0.0.1 1\nauth-user-pass\n{extra}<ca>\n-----BEGIN CERTIFICATE-----{ca}-----END CERTIFICATE-----\n</ca>\n"
+            );
+            frame(&mut ui, profile.as_bytes());
+            let worker = thread::spawn(move || run(&mut helper, ovpn_config::binary().unwrap()));
+            let mut code = [0];
+            let result = ui.read_exact(&mut code);
+            drop(ui);
+            let outcome = worker.join().unwrap();
+            assert!(
+                result.is_ok() && code == [expected],
+                "result={result:?}, helper={outcome:?}"
+            );
+        }
     }
 }

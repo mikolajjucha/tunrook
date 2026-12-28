@@ -176,6 +176,7 @@ impl Dashboard {
                     return;
                 }
                 if v.wifi.observe(ssid)
+                    && !v.recovery.waiting()
                     && v.session.is_none()
                     && v.setup == crate::Setup::Connections
                     && let Some(target) = v.wifi.choose(v.targets())

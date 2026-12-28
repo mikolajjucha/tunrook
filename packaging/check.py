@@ -7,10 +7,10 @@ import tempfile
 
 root = Path(sys.argv[1]).resolve()/'Contents'
 info = plistlib.loads((root/'Info.plist').read_bytes())
-if info['CFBundleShortVersionString'] in ('0.4.0', '0.5.0', '0.6.0'):
+if info['CFBundleShortVersionString'] in ('0.4.0', '0.5.0', '0.6.0', '0.7.0'):
     types = info['CFBundleDocumentTypes']
     expected = {'conf', 'ovpn'}
-    if info['CFBundleShortVersionString'] == '0.6.0':
+    if info['CFBundleShortVersionString'] in ('0.6.0', '0.7.0'):
         expected.add('tunrook')
     if {ext for entry in types for ext in entry['CFBundleTypeExtensions']} != expected:
         raise RuntimeError('Missing VPN profile file associations')

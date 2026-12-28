@@ -54,6 +54,12 @@ pub fn connect(
                 b'U' => {
                     let _ = tx.send("Interface up · no recent handshake");
                 }
+                b'L' => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::ConnectionAborted,
+                        "WireGuard tunnel was lost.",
+                    ));
+                }
                 b'D' => return Ok(()),
                 b'E' => {
                     return Err(io::Error::other(

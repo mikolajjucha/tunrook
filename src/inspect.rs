@@ -66,18 +66,33 @@ fn resolvers(data: &str) -> Vec<String> {
     }
     list
 }
+pub fn endpoint(host: &str, port: &str) -> Result<(String, u16), String> {
+    let host = host.trim();
+    if !crate::wg_config::hostname(host) && host.parse::<std::net::IpAddr>().is_err() {
+        return Err("Enter a hostname or IP address.".into());
+    }
+    let port = port
+        .trim()
+        .parse::<u16>()
+        .ok()
+        .filter(|v| *v != 0)
+        .ok_or("Enter a port from 1 to 65535.")?;
+    Ok((host.to_owned(), port))
+}
+pub fn reachable(host: &str, port: u16) -> Option<bool> {
+    Some(
+        (host, port)
+            .to_socket_addrs()
+            .ok()?
+            .take(4)
+            .any(|a| TcpStream::connect_timeout(&a, Duration::from_secs(2)).is_ok()),
+    )
+}
 fn probe(host: &str, port: u16) -> String {
-    let Ok(mut addresses) = (host, port).to_socket_addrs() else {
-        return "Could not resolve this name.".into();
-    };
-    if addresses
-        .by_ref()
-        .take(4)
-        .any(|a| TcpStream::connect_timeout(&a, Duration::from_secs(2)).is_ok())
-    {
-        format!("TCP {port} reachable")
-    } else {
-        format!("TCP {port} unreachable. Check the port and routes.")
+    match reachable(host, port) {
+        None => "Could not resolve this name.".into(),
+        Some(true) => format!("TCP {port} reachable"),
+        Some(false) => format!("TCP {port} unreachable. Check the port and routes."),
     }
 }
 impl Dashboard {
@@ -125,17 +140,7 @@ impl Dashboard {
         });
         cx.spawn(async move |this, cx| {
             let input = editor::panel(form, cx, |fields| {
-                let host = fields["host"].trim();
-                if !crate::wg_config::hostname(host) && host.parse::<std::net::IpAddr>().is_err() {
-                    return Err("Enter a hostname or IP address.".into());
-                }
-                let port = fields["port"]
-                    .trim()
-                    .parse::<u16>()
-                    .ok()
-                    .filter(|v| *v != 0)
-                    .ok_or("Enter a port from 1 to 65535.")?;
-                Ok((host.to_owned(), port))
+                endpoint(&fields["host"], &fields["port"])
             })
             .await;
             let valid = this

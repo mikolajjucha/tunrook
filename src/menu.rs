@@ -6,6 +6,8 @@ unsafe extern "C" {
     fn system_menu_enabled() -> i32;
     pub(super) fn set_system_menu(enabled: i32);
     fn tunrook_install(view: *mut std::ffi::c_void, bytes: *const u8, len: usize);
+    fn quick_present(bytes: *const u8, len: usize);
+    fn quick_poll() -> isize;
     fn tunrook_poll() -> isize;
     fn tunrook_update(bytes: *const u8, len: usize, state: i32) -> bool;
     fn cancel_login();
@@ -39,6 +41,10 @@ pub fn show() {
 
 #[derive(Clone, PartialEq)]
 enum Command {
+    Quick,
+    Pause(Target, u64),
+    Resume,
+    Cancel,
     Tunnel(Target),
     System(Profile),
 }
@@ -48,16 +54,26 @@ struct Row {
     enabled: bool,
     profile: bool,
     active: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    bars: Vec<u8>,
     #[serde(skip)]
     command: Option<Command>,
 }
 impl Row {
+    fn action(label: &str, command: Command) -> Self {
+        Self {
+            enabled: true,
+            command: Some(command),
+            ..Self::label(label)
+        }
+    }
     fn label(title: impl Into<String>) -> Self {
         Self {
             title: title.into(),
             enabled: false,
             profile: false,
             active: false,
+            bars: vec![],
             command: None,
         }
     }
@@ -93,6 +109,58 @@ impl Dashboard {
             0
         };
         let mut rows = vec![Row::label(status)];
+        if let Some(session) = &self.session {
+            rows.push(Row::label(session.gateway.title()));
+            if let Some(detail) = &self.desktop.detail {
+                rows.push(Row::label(detail));
+                if let Some((rate, bars)) = self.desktop.chart() {
+                    rows.push(Row {
+                        bars,
+                        ..Row::label(rate)
+                    });
+                }
+            }
+            if let Some(health) = self.recovery.health {
+                rows.push(Row::label(health));
+            }
+            if !self.editing && session.status != "Stopping…" {
+                rows.push(Row::action(
+                    "Disconnect",
+                    Command::Tunnel(session.gateway.clone()),
+                ));
+            }
+            if !self.editing && self.desktop.confirmed() && session.status != "Stopping…" {
+                for (minutes, label) in [
+                    (0, "Reconnect"),
+                    (5, "Pause for 5 minutes"),
+                    (15, "Pause for 15 minutes"),
+                    (60, "Pause for 1 hour"),
+                ] {
+                    rows.push(Row::action(
+                        label,
+                        Command::Pause(session.gateway.clone(), minutes),
+                    ));
+                }
+            }
+        } else if !self.editing {
+            if let Some(label) = self.recovery_label() {
+                rows[0] = Row::label(label);
+                rows.push(Row::action("Resume now", Command::Resume));
+            }
+            if self.waiting() {
+                rows.push(Row::action("Cancel automatic connection", Command::Cancel));
+            }
+            if self.count() > 0 {
+                rows.push(Row::action(
+                    if self.desktop.settings & 64 != 0 {
+                        "Quick Connect…     ⌃⌥V"
+                    } else {
+                        "Quick Connect…"
+                    },
+                    Command::Quick,
+                ));
+            }
+        }
         if let Some(error) = self
             .error
             .as_ref()
@@ -100,72 +168,65 @@ impl Dashboard {
         {
             rows.push(Row::label(error));
         }
-        let mut add = |section: &str, items: Vec<(String, Target)>| {
-            if items.is_empty() {
-                return;
+        if self.session.is_none() {
+            let mut add = |section: &str, items: Vec<(String, Target)>| {
+                if items.is_empty() {
+                    return;
+                }
+                rows.push(Row::label(""));
+                rows.push(Row::label(section));
+                for (name, target) in items {
+                    let active = self.session.as_ref().is_some_and(|s| s.gateway == target);
+                    let action = if active { "Stop" } else { "Connect" };
+                    rows.push(Row {
+                        title: format!("{action}  {name}"),
+                        active,
+                        enabled: !self.editing
+                            && (self.session.is_none() || (active && status != "Stopping…")),
+                        profile: true,
+                        bars: vec![],
+                        command: Some(Command::Tunnel(target)),
+                    });
+                }
+            };
+            let ranked = self
+                .targets()
+                .into_iter()
+                .filter(|t| self.desktop.rank(t) & 3 != 0)
+                .map(|t| {
+                    let name = t.title();
+                    (name, t)
+                })
+                .collect();
+            add("Favorites & recent", ranked);
+            for (section, kind, names) in [
+                ("WireGuard", Kind::WireGuard, &self.wg),
+                ("OpenVPN", Kind::OpenVpn, &self.ovpn),
+                ("IPsec · IKEv2", Kind::Ipsec, &self.ipsec),
+            ] {
+                add(
+                    section,
+                    names
+                        .iter()
+                        .map(|n| (n.clone(), Target::Imported(kind, n.clone())))
+                        .filter(|(_, t)| self.desktop.rank(t) & 3 == 0)
+                        .collect(),
+                );
             }
-            rows.push(Row::label(""));
-            rows.push(Row::label(section));
-            for (name, target) in items {
-                let active = self.session.as_ref().is_some_and(|s| s.gateway == target);
-                let action = if active { "Stop" } else { "Connect" };
-                rows.push(Row {
-                    title: format!("{action}  {name}"),
-                    active,
-                    enabled: !self.editing
-                        && (self.session.is_none() || (active && status != "Stopping…")),
-                    profile: true,
-                    command: Some(Command::Tunnel(target)),
-                });
-            }
-        };
-        let ranked = self
-            .targets()
-            .into_iter()
-            .filter(|t| self.desktop.rank(t) & 3 != 0)
-            .map(|t| {
-                let name = match &t {
-                    Target::Imported(k, n) => format!(
-                        "{n} · {}",
-                        match k {
-                            Kind::Ipsec => "IPsec",
-                            Kind::WireGuard => "WireGuard",
-                            Kind::OpenVpn => "OpenVPN",
-                        }
-                    ),
-                    Target::OpenConnect(g) => format!("{} · {}", g.display_name(), g.label()),
-                };
-                (name, t)
-            })
-            .collect();
-        add("Favorites & recent", ranked);
-        for (section, kind, names) in [
-            ("WireGuard", Kind::WireGuard, &self.wg),
-            ("OpenVPN", Kind::OpenVpn, &self.ovpn),
-            ("IPsec · IKEv2", Kind::Ipsec, &self.ipsec),
-        ] {
             add(
-                section,
-                names
+                "OpenConnect",
+                self.gateways
                     .iter()
-                    .map(|n| (n.clone(), Target::Imported(kind, n.clone())))
-                    .filter(|(_, t)| self.desktop.rank(t) & 3 == 0)
+                    .filter(|g| self.desktop.rank(&Target::OpenConnect((*g).clone())) & 3 == 0)
+                    .map(|g| {
+                        (
+                            format!("{} · {}", g.display_name(), g.label()),
+                            Target::OpenConnect(g.clone()),
+                        )
+                    })
                     .collect(),
             );
         }
-        add(
-            "OpenConnect",
-            self.gateways
-                .iter()
-                .filter(|g| self.desktop.rank(&Target::OpenConnect((*g).clone())) & 3 == 0)
-                .map(|g| {
-                    (
-                        format!("{} · {}", g.display_name(), g.label()),
-                        Target::OpenConnect(g.clone()),
-                    )
-                })
-                .collect(),
-        );
         if !system.is_empty() {
             rows.push(Row::label(""));
             rows.push(Row::label("macOS VPN"));
@@ -176,24 +237,71 @@ impl Dashboard {
                     enabled: p.action().is_some() && !self.editing,
                     active: p.state == "Connected",
                     profile: true,
+                    bars: vec![],
                     command: Some(Command::System(p.clone())),
                 });
             }
         }
-        if !rows.iter().any(|r| r.profile) {
+        if self.session.is_none() && !rows.iter().any(|r| r.profile) {
             rows.push(Row::label("Open Tunrook to add a profile"));
         }
         Menu { rows, state }
     }
 
+    fn quick_connect(&mut self, cx: &mut Context<Self>) {
+        if self.editing || self.session.is_some() || self.count() == 0 {
+            show();
+            return;
+        }
+        let targets = self.targets();
+        let data =
+            serde_json::to_vec(&targets.iter().map(Target::title).collect::<Vec<_>>()).unwrap();
+        self.editing = true;
+        unsafe {
+            quick_present(data.as_ptr(), data.len());
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(60))
+                    .await;
+                let index = unsafe { quick_poll() };
+                if index == -1 {
+                    continue;
+                }
+                let _ = this.update(cx, |v, cx| {
+                    v.editing = false;
+                    if let Some(target) = targets.get(index as usize)
+                        && v.session.is_none()
+                        && v.targets().contains(target)
+                    {
+                        v.toggle(target.clone(), cx);
+                    }
+                    cx.notify();
+                });
+                break;
+            }
+        })
+        .detach();
+    }
     pub fn sync_menu(&mut self, cx: &mut Context<Self>) {
         let index = unsafe { tunrook_poll() };
+        if index == -2 {
+            self.quick_connect(cx);
+        }
         let mut model = self.menu_model();
         if let Some(row) = self.menu.rows.get(index as usize)
             && row.enabled
             && model.rows.contains(row)
         {
             match row.command.clone() {
+                Some(Command::Quick) => self.quick_connect(cx),
+                Some(Command::Pause(_, minutes)) => self.pause_for(minutes, cx),
+                Some(Command::Resume) => self.resume_now(cx),
+                Some(Command::Cancel) => {
+                    self.cancel_pending();
+                    cx.notify();
+                }
                 Some(Command::Tunnel(target)) => self.toggle(target, cx),
                 Some(Command::System(profile)) => self.refresh(Some(profile), cx),
                 None => {}

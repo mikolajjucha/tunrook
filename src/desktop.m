@@ -28,7 +28,13 @@ static void policy(BOOL hide) {
     [NSApp setActivationPolicy:hide ? NSApplicationActivationPolicyAccessory
                                     : NSApplicationActivationPolicyRegular];
 }
+void desktop_notice(int event);
 void desktop_install(void) {
+    [NSNotificationCenter.defaultCenter addObserverForName:@"TunrookNeedsCode" object:nil
+        queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            (void)note;
+            desktop_notice(3);
+        }];
     if (bundled()) {
         static TunnelAlerts *delegate;
         delegate = [TunnelAlerts new];
@@ -64,7 +70,7 @@ unsigned desktop_settings(void) {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     SMAppServiceStatus login =
         bundled() ? SMAppService.mainAppService.status : SMAppServiceStatusNotRegistered;
-    return ([d boolForKey:network] ? 32 : 0) | (login == SMAppServiceStatusEnabled ? 1 : 0) |
+    return ([d boolForKey:@"GlobalQuickConnect"] ? 64 : 0) | ([d boolForKey:network] ? 32 : 0) | (login == SMAppServiceStatusEnabled ? 1 : 0) |
            ([d boolForKey:resume] ? 2 : 0) | ([d boolForKey:alerts] ? 4 : 0) |
            ([d boolForKey:dock] ? 8 : 0) | (login == SMAppServiceStatusRequiresApproval ? 16 : 0);
 }
@@ -104,6 +110,9 @@ int desktop_change(unsigned bit, int on) {
                                     });
                               }];
         return 1;
+    case 64:
+        [d setBool:on forKey:@"GlobalQuickConnect"];
+        return 1;
     case 32:
         [d setBool:on forKey:network];
         return 1;
@@ -120,7 +129,11 @@ void desktop_notice(int event) {
         return;
     UNMutableNotificationContent *content = [UNMutableNotificationContent new];
     content.title = @"Tunrook";
-    content.body = event == 1   ? @"VPN connected."
+    content.body = event == 3 ? @"Enter your one-time code in Tunrook."
+                   : event == 4 ? @"VPN interrupted. Retrying automatically."
+                   : event == 5 ? @"The monitored service is unreachable."
+                   : event == 6 ? @"Connecting to your backup VPN."
+                   : event == 1   ? @"VPN connected."
                    : event == 2 ? @"VPN connection ended unexpectedly."
                                 : @"VPN disconnected.";
     [UNUserNotificationCenter.currentNotificationCenter
@@ -226,9 +239,9 @@ int wifi_current(char *buf, size_t len) {
         return ssid.length && [ssid getCString:buf maxLength:len encoding:NSUTF8StringEncoding];
     }
 }
-int wifi_rule(const char *idString, const char *write, char *buf, size_t len) {
+static int stored_rule(NSString *prefix, const char *idString, const char *write, char *buf, size_t len) {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    NSString *key = [@"wifi." stringByAppendingString:identifier(idString)];
+    NSString *key = [prefix stringByAppendingString:identifier(idString)];
     if (write) {
         if (*write)
             [d setObject:@(write) forKey:key];
@@ -237,4 +250,14 @@ int wifi_rule(const char *idString, const char *write, char *buf, size_t len) {
         return 1;
     }
     return [[d stringForKey:key] getCString:buf maxLength:len encoding:NSUTF8StringEncoding];
+}
+
+int wifi_rule(const char *idString, const char *write, char *buf, size_t len) {
+    return stored_rule(@"wifi.", idString, write, buf, len);
+}
+void recovery_key(const char *idString, char *buf, size_t len) {
+    [identifier(idString) getCString:buf maxLength:len encoding:NSUTF8StringEncoding];
+}
+int recovery_rule(const char *idString, const char *write, char *buf, size_t len) {
+    return stored_rule(@"recovery.", idString, write, buf, len);
 }

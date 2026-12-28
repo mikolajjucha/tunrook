@@ -32,6 +32,7 @@ static void check_editors(NSWindow *window) {
                                                       options:0
                                                         error:nil];
     show_panel(fixture.bytes, fixture.length);
+    assert(editor.alphaValue == 1 && editor.section.alphaValue == 1 && !editor.section.hidden);
     assert(editor.window == window &&
            [editor.fields[@"secret1"] isKindOfClass:NSSecureTextField.class]);
     assert([(NSPopUpButton *)editor.fields[@"when"] indexOfSelectedItem] == 1);
@@ -168,13 +169,13 @@ static void check_page(NSWindow *parent) {
         if ([view isKindOfClass:NSButton.class] &&
             [[(NSButton *)view title]
                 isEqualToString:(stage == 6                     ? @"Connect"
-                                 : stage == 7 || stage % 3 == 2 ? @"Cancel"
+                                 : stage == 7 || stage == 9 || (stage < 8 && stage % 3 == 2) ? @"Cancel"
                                                                 : @"Continue")])
             submit = (id)view;
     }
     if (!submit || !fields.count)
         return;
-    assert((remember != nil) == (stage == 0 || stage >= 3));
+    assert((remember != nil) == (stage == 0 || (stage >= 3 && stage < 8)));
     assert(remember.state == NSControlStateValueOff);
     if (stage == 3 || stage == 6)
         remember.state = NSControlStateValueOn;
@@ -301,6 +302,8 @@ int main(void) {
                  !strcmp(secret, "123456"));
           assert(credential_forget(key) && !credential_exists(key));
           assert(ipsec_prompt("Example", secret, sizeof(secret), entry) == 0);
+          assert(ovpn_code("Synthetic",secret,129)==1 && !strcmp(secret,"123456"));
+          assert(ovpn_code("Synthetic",secret,129)==0 && !credential_exists(key));
           credential_release(entry);
           puts("Keychain opt-in, profile binding, restore, rejection and deletion passed.");
           puts("IPsec profile, masked PSK and EAP password, paste and cancellation passed.");

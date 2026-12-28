@@ -258,6 +258,15 @@ pub fn parse(input: &str) -> Result<Zeroizing<String>, String> {
                     .into(),
             );
         }
+        // Never forward imported prompt text to the UI or the privileged process.
+        if opt == "static-challenge" {
+            if parts.len() < 3 || !matches!(parts.last(), Some(&"0" | &"1")) || !options.insert(opt)
+            {
+                return Err(bad());
+            }
+            out.push_str("static-challenge OTP 0\n");
+            continue;
+        }
         // pfSense quotes the expected certificate name. Only remove matching
         // delimiters, then apply the same atom and verification mode checks.
         if opt == "verify-x509-name"
@@ -304,6 +313,9 @@ pub fn parse(input: &str) -> Result<Zeroizing<String>, String> {
             "Expected a client profile with dev tun, remote and a CA or PKCS#12 bundle.".into(),
         );
     }
+    if options.contains("static-challenge") && !options.contains("auth-user-pass") {
+        return Err("Static MFA requires auth-user-pass.".into());
+    }
     if blocks.contains("pkcs12") && blocks.contains("cert") {
         return Err("Use either PKCS#12 or a certificate/key pair.".into());
     }
@@ -323,6 +335,17 @@ pub fn parse(input: &str) -> Result<Zeroizing<String>, String> {
 pub mod tests {
     use super::*;
     pub const SAMPLE: &str = "client\ndev tun\nproto udp\nremote vpn.invalid 1194\nauth-user-pass\n<ca>\n-----BEGIN CERTIFICATE-----\nZXhhbXBsZQ==\n-----END CERTIFICATE-----\n</ca>\n";
+    #[test]
+    fn static_challenge_accepts_only_password_profiles_and_replaces_the_label() {
+        let profile = format!("{SAMPLE}static-challenge \"Token PIN\" 1\n");
+        let parsed = parse(&profile).unwrap();
+        assert!(parsed.contains("static-challenge OTP 0\n"));
+        assert!(!parsed.contains("Token PIN"));
+        assert_eq!(parse(&parsed).unwrap(), parsed);
+        assert!(parse(&profile.replace("auth-user-pass\n", "")).is_err());
+        assert!(parse(&format!("{profile}static-challenge OTP 0\n")).is_err());
+        assert!(parse(&format!("{SAMPLE}static-challenge OTP 2\n")).is_err());
+    }
     #[test]
     fn round_trip() {
         let input = format!(

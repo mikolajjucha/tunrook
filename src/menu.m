@@ -117,7 +117,7 @@ NSInteger tunrook_poll(void) {
 }
 
 BOOL tunrook_update(const uint8_t *bytes, size_t length, int state) {
-    if (tracking || pending >= 0 || !statusItem)
+    if (tracking || pending != -1 || !statusItem)
         return NO;
     NSArray *rows = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes
                                                                            length:length]
@@ -128,17 +128,51 @@ BOOL tunrook_update(const uint8_t *bytes, size_t length, int state) {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Tunrook"];
     menu.delegate = controller;
     menu.autoenablesItems = NO;
+    NSInteger rowIndex = -1;
+    NSMenu *pauses = nil;
     for (NSDictionary *row in rows) {
+        rowIndex++;
         NSString *title = row[@"title"];
         if (!title.length) {
             [menu addItem:NSMenuItem.separatorItem];
             continue;
         }
-        NSMenuItem *item = [menu addItemWithTitle:title
+        NSMenu *destination = menu;
+        if ([title hasPrefix:@"Pause for "] && [row[@"enabled"] boolValue] && ![row[@"profile"] boolValue]) {
+            if (!pauses) {
+                pauses = [[NSMenu alloc] initWithTitle:@"Pause VPN"];
+                [menu addItemWithTitle:@"Pause VPN" action:nil keyEquivalent:@""].submenu = pauses;
+            }
+            destination = pauses;
+            title = [title substringFromIndex:@"Pause for ".length];
+        }
+        NSMenuItem *item = [destination addItemWithTitle:title
                                            action:@selector(selectProfile:)
                                     keyEquivalent:@""];
         item.target = controller;
-        item.tag = menu.numberOfItems - 1;
+        item.tag = rowIndex;
+        NSArray *bars = row[@"bars"];
+        if (bars.count) {
+            NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0,0,264,32)];
+            NSImageView *graph = [[NSImageView alloc] initWithFrame:NSMakeRect(15,5,160,22)];
+            graph.image = [NSImage imageWithSize:graph.frame.size flipped:NO drawingHandler:^BOOL(NSRect rect) {
+                (void)rect;
+                [NSColor.systemTealColor setFill];
+                CGFloat x=160-5*bars.count;
+                for (NSNumber *n in bars) {
+                    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x,1,3,MAX(2,n.integerValue)) xRadius:1.5 yRadius:1.5] fill];
+                    x+=5;
+                }
+                return YES;
+            }];
+            [box addSubview:graph];
+            NSTextField *rate=[NSTextField labelWithString:title];
+            rate.font=[NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium];
+            rate.frame=NSMakeRect(182,8,80,16);
+            rate.textColor=NSColor.secondaryLabelColor;
+            [box addSubview:rate];
+            item.view=box;
+        }
         item.enabled = [row[@"enabled"] boolValue];
         item.indentationLevel = [row[@"profile"] boolValue] ? 1 : 0;
         if ([row[@"active"] boolValue])
@@ -164,4 +198,82 @@ int system_menu_enabled(void) {
 }
 void set_system_menu(int enabled) {
     [NSUserDefaults.standardUserDefaults setBool:enabled != 0 forKey:@"ShowSystemVPNInMenu"];
+}
+
+// Register a single opt-in shortcut. No keyboard event monitor is installed.
+#import <Carbon/Carbon.h>
+static EventHotKeyRef quickKey;
+static EventHandlerRef quickHandler;
+static OSStatus openQuick(EventHandlerCallRef next, EventRef event, void *ctx) {
+    (void)next; (void)ctx;
+    EventHotKeyID key;
+    if (GetEventParameter(event,kEventParamDirectObject,typeEventHotKeyID,NULL,sizeof(key),NULL,&key) ||
+        key.signature!='TRQK' || key.id!=1) return eventNotHandledErr;
+    if (pending==-1 && !tracking) pending=-2;
+    return noErr;
+}
+int quick_enable(int enabled) {
+    if (!enabled) {
+        if (quickKey && UnregisterEventHotKey(quickKey)) return 0;
+        quickKey=NULL;
+        return 1;
+    }
+    EventTypeSpec type={kEventClassKeyboard,kEventHotKeyPressed};
+    if (!quickHandler && InstallApplicationEventHandler(openQuick,1,&type,NULL,&quickHandler)) return 0;
+    if (quickKey) return 1;
+    EventHotKeyID id={'TRQK',1};
+    return RegisterEventHotKey(kVK_ANSI_V,controlKey|optionKey,id,GetApplicationEventTarget(),0,&quickKey)==noErr;
+}
+@interface QuickProfiles : NSView <NSSearchFieldDelegate>
+@property(nonatomic,strong) NSArray<NSString *> *names;
+@property(nonatomic,strong) NSSearchField *search;
+@property(nonatomic,strong) NSPopUpButton *matches;
+@end
+@implementation QuickProfiles
+- (void)controlTextDidChange:(NSNotification *)note {
+    (void)note;
+    [self.matches removeAllItems];
+    NSInteger idx=0;
+    for (NSString *name in self.names) {
+        if (!self.search.stringValue.length || [name localizedCaseInsensitiveContainsString:self.search.stringValue]) {
+            NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:name action:nil keyEquivalent:@""];
+            item.tag=idx;
+            [self.matches.menu addItem:item];
+        }
+        idx++;
+    }
+    self.matches.enabled=self.matches.numberOfItems>0;
+    if (!self.matches.enabled) [self.matches addItemWithTitle:@"No matching profiles"];
+    [self.matches selectItemAtIndex:0];
+}
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)action {
+    (void)control; (void)view;
+    if (action==@selector(moveDown:) || action==@selector(moveUp:)) {
+        NSInteger i=self.matches.indexOfSelectedItem+(action==@selector(moveDown:)?1:-1);
+        [self.matches selectItemAtIndex:MAX(0,MIN(i,self.matches.numberOfItems-1))];
+        return YES;
+    }
+    if (action==@selector(insertNewline:)) {
+        if (self.matches.enabled) accept_page(self);
+        return YES;
+    }
+    return NO;
+}
+@end
+static NSInteger quickResult=-1;
+NSInteger quick_poll(void){return quickResult;}
+void quick_present(const uint8_t *bytes,size_t len) {
+    quickResult=-1;
+    QuickProfiles *box=[[QuickProfiles alloc] initWithFrame:NSMakeRect(0,0,336,78)];
+    box.names=[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:len] options:0 error:nil];
+    box.search=[[NSSearchField alloc] initWithFrame:NSMakeRect(0,47,336,26)];
+    box.search.delegate=box;
+    box.search.placeholderString=@"Search by name or protocol";
+    box.matches=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(-3,6,342,28) pullsDown:NO];
+    [box addSubview:box.search];
+    [box addSubview:box.matches];
+    [box controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:box.search]];
+    present_page(@"Quick Connect",@"↑ ↓  Select a profile     ↵  Connect",box,box.search,@"Connect",^(BOOL ok){
+        quickResult=ok && box.matches.enabled ? box.matches.selectedItem.tag : -2;
+    });
 }

@@ -177,6 +177,10 @@ fn run(stream: &mut UnixStream, bin: &Path, run_dir: &Path) -> io::Result<()> {
         let _ = stream.write_all(b"D");
         Ok(())
     } else {
+        // Report a recoverable loss only after cleanup completed.
+        if started {
+            let _ = stream.write_all(b"L");
+        }
         Err(io::Error::other("WireGuard exited"))
     }
 }

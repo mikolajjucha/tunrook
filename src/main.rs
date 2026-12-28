@@ -1,6 +1,7 @@
 mod activity;
 mod credentials;
 mod desktop;
+mod recovery;
 mod transfer;
 mod wifi;
 unsafe extern "C" {
@@ -33,6 +34,7 @@ use std::time::Duration;
 #[derive(Default)]
 struct Dashboard {
     menu: menu::Menu,
+    recovery: recovery::Recovery,
     wifi: wifi::Wifi,
     inspector: inspect::Inspector,
     options: Option<Target>,
@@ -124,6 +126,7 @@ impl Dashboard {
                         v.error = revision.warning;
                         let new = revision.target;
                         if old != new {
+                            v.recovery.migrate(&old, Some(&new));
                             v.wifi.migrate(&old, Some(&new));
                             let rank = v.desktop.rank(&old);
                             v.desktop.update(&old, 3);
@@ -186,7 +189,7 @@ impl Dashboard {
         if self.editing {
             return;
         }
-        self.desktop.cancel();
+        self.cancel_pending();
         self.wifi.importing();
         let picker = dropped.is_none().then(|| {
             cx.prompt_for_paths(PathPromptOptions {
@@ -268,6 +271,7 @@ impl Dashboard {
                         cx.notify();
                         return;
                     }
+                    v.recovery.migrate(&target, None);
                     v.wifi.migrate(&target, None);
                     v.desktop.update(&target, 3);
                     match target {
@@ -419,10 +423,12 @@ impl Dashboard {
         let auto = self.desktop.rank(&item) & 4 != 0;
         let edit = item.clone();
         let wifi = item.clone();
+        let recovery = item.clone();
         let export = item.clone();
         let startup = item.clone();
         let controls = div()
             .flex()
+            .flex_wrap()
             .px_2()
             .py_1()
             .gap_1()
@@ -457,6 +463,21 @@ impl Dashboard {
                     v.wifi_editor(wifi.clone(), cx);
                 })),
             )
+            .child(
+                action(
+                    ("recovery", i),
+                    "Recovery",
+                    if self.recovery.has(&item) {
+                        GREEN
+                    } else {
+                        BLUE
+                    },
+                )
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.options = None;
+                    v.recovery_editor(recovery.clone(), cx);
+                })),
+            )
             .child(action(("export", i), "Export", BLUE).on_click(cx.listener(
                 move |v, _, _, cx| {
                     v.options = None;
@@ -486,6 +507,7 @@ impl Dashboard {
         if self.editing {
             return;
         }
+        self.cancel_pending();
         self.options = None;
         self.error = None;
         if let Some(session) = self.session.as_mut() {
@@ -498,14 +520,19 @@ impl Dashboard {
                 }
             }
         } else {
-            self.desktop.history.event("Starting connection");
-            self.desktop.starting();
-            match session::Session::start(target) {
-                Ok(s) => self.session = Some(s),
-                Err(e) => {
-                    self.desktop.history.event("Could not start worker");
-                    self.error = Some(e.to_string());
-                }
+            self.start_tunnel(target, cx);
+        }
+        cx.notify();
+    }
+    fn start_tunnel(&mut self, target: Target, cx: &mut Context<Self>) {
+        self.error = None;
+        self.desktop.history.event("Starting connection");
+        self.desktop.starting();
+        match session::Session::start(target) {
+            Ok(s) => self.session = Some(s),
+            Err(e) => {
+                self.desktop.history.event("Could not start worker");
+                self.error = Some(e.to_string());
             }
         }
         cx.notify();
@@ -571,6 +598,7 @@ impl Dashboard {
         view.desktop.init();
         for target in view.targets() {
             view.wifi.load(&target);
+            view.recovery.load(&target);
             view.desktop.update(&target, 0);
         }
         if view.error.is_none() && !view.unreadable {
@@ -622,7 +650,10 @@ impl Dashboard {
                                         None,
                                         session.status == "Stopping…",
                                     );
+                                    let target = session.gateway.clone();
+                                    let stopped = session.status == "Stopping…";
                                     view.session = None;
+                                    view.recovery_finished(&target, None, stopped);
                                     cx.notify();
                                 }
                                 Err(e) => {
@@ -632,13 +663,20 @@ impl Dashboard {
                                         session.status == "Stopping…",
                                     );
                                     view.error = Some(e.to_string());
+                                    let target = session.gateway.clone();
+                                    let stopped = session.status == "Stopping…";
                                     view.session = None;
+                                    view.recovery_finished(&target, Some(&e), stopped);
                                     cx.notify();
                                 }
                             }
                             if refresh {
                                 view.refresh_saved();
                             }
+                        }
+                        view.recovery_tick(cx);
+                        if tick.is_multiple_of(4) && view.recovery.waiting() {
+                            cx.notify();
                         }
                         view.sync_menu(cx);
                         if tick == 0 && (view.show_system || view.system_menu) {
@@ -813,7 +851,7 @@ impl Render for Dashboard {
                         .when(self.session.is_none(), |s| {
                             s.on_click(cx.listener(|v, _, _, cx| {
                                 v.options = None;
-                                v.desktop.cancel();
+                                v.cancel_pending();
                                 v.setup = Setup::Choose;
                                 v.error = None;
                                 cx.notify();
@@ -842,12 +880,30 @@ impl Render for Dashboard {
             );
         }
         if self.waiting() {
-            list = list.child(heading(self.desktop.pending_label()).child(
-                action("cancel-wake", "Cancel", RED).on_click(cx.listener(|v, _, _, cx| {
-                    v.desktop.cancel();
-                    cx.notify();
-                })),
-            ));
+            list = list.child(
+                heading(self.desktop.pending_label())
+                    .when_some(self.recovery_label(), |_, label| {
+                        div()
+                            .flex()
+                            .px_3()
+                            .py_1()
+                            .gap_2()
+                            .items_center()
+                            .text_size(px(12.))
+                            .text_color(rgb(AMBER))
+                            .child(div().flex_1().child(label))
+                            .child(
+                                action("resume", "Resume now", BLUE)
+                                    .on_click(cx.listener(|v, _, _, cx| v.resume_now(cx))),
+                            )
+                    })
+                    .child(action("cancel-wake", "Cancel", RED).on_click(cx.listener(
+                        |v, _, _, cx| {
+                            v.cancel_pending();
+                            cx.notify();
+                        },
+                    ))),
+            );
         }
         for (i, t) in self.targets().into_iter().enumerate() {
             let active = self.session.as_ref().is_some_and(|s| s.gateway == t);
@@ -858,6 +914,20 @@ impl Render for Dashboard {
             ));
             if self.options.as_ref() == Some(&t) && self.session.is_none() && !self.waiting() {
                 list = list.child(self.profile_controls(t, i, cx));
+            }
+            if active && let Some(health) = self.recovery.health {
+                list = list.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_size(px(11.))
+                        .text_color(rgb(if health == "Service reachable" {
+                            GREEN
+                        } else {
+                            AMBER
+                        }))
+                        .child(health),
+                );
             }
             if active && let Some(info) = &self.desktop.detail {
                 list = list.child(
@@ -913,6 +983,7 @@ impl Render for Dashboard {
                 (2, "Reconnect after wake"),
                 (32, "Reconnect on network change"),
                 (4, "Connection notifications"),
+                (64, "Quick Connect · ⌃⌥V"),
                 (8, "Hide Dock icon"),
             ] {
                 let on = self.desktop.settings & bit != 0;
@@ -924,7 +995,11 @@ impl Render for Dashboard {
                 }
                 .on_click(cx.listener(move |v, _, _, cx| {
                     v.error = (!v.desktop.change(bit)).then(|| {
-                        "Open the installed Tunrook app and check macOS System Settings.".into()
+                        if bit == 64 {
+                            "Could not register ⌃⌥V. Check for shortcut conflicts.".into()
+                        } else {
+                            "Open the installed Tunrook app and check macOS System Settings.".into()
+                        }
                     });
                     cx.notify();
                 }));

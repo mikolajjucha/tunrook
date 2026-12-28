@@ -240,6 +240,11 @@ impl Control<'_> {
                 || msg.contains("MAC mismatched")
             {
                 b'A'
+            } else if msg.contains("peer not responding")
+                || msg.contains("Network is unreachable")
+                || msg.contains("No route to host")
+            {
+                b'L'
             } else if msg.contains("NO_PROPOSAL")
                 || msg.contains("NO_PROP")
                 || msg.contains("TS_UNACCEPT")

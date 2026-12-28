@@ -201,7 +201,7 @@ static NSMutableData *request;
     [self choice:@"Transport" key:@"transport" values:@[ @"UDP", @"TCP" ]];
     NSPopUpButton *login = [self choice:@"Sign in"
                                     key:@"login"
-                                 values:@[ @"Certificate only", @"Username and password" ]];
+                                 values:@[ @"Certificate only", @"Username and password", @"Password + MFA (static challenge)" ]];
     [login selectItemAtIndex:1];
     [self note:@"Choose the CA or a PKCS#12 bundle under Identity. Tunrook asks for credentials "
                @"when connecting."];
@@ -515,7 +515,12 @@ void show_panel(const void *input, size_t length) {
                                                            error:nil];
     NSArray *rows = data[@"controls"];
     request = nil;
-    editor = [[ProfileEditor alloc] initWithFrame:NSMakeRect(0, 0, 358, 100 + 54 * rows.count)];
+    NSTextField *note = [NSTextField wrappingLabelWithString:data[@"info"]];
+    note.font = [NSFont systemFontOfSize:12];
+    CGFloat height = 16 + ceil([note.cell cellSizeForBounds:NSMakeRect(0, 0, 354, CGFLOAT_MAX)].height);
+    for (NSArray *row in rows)
+        height += [row[0] isEqual:@"choice"] || [row[0] isEqual:@"pick"] ? 40 : 54;
+    editor = [[ProfileEditor alloc] initWithFrame:NSMakeRect(0, 0, 358, height)];
     editor.fields = [NSMutableDictionary dictionary];
     editor.sections = [NSMutableArray array];
     editor.imported = YES;

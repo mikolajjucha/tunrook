@@ -9,6 +9,10 @@ int main(void) {
         char buffer[128] = {0};
         assert(wifi_rule("fixture", "dummy", NULL, 0));
         assert(wifi_rule("fixture", NULL, buffer, sizeof(buffer)) && !strcmp(buffer, "dummy"));
+        assert(recovery_rule("fixture", "policy", NULL, 0));
+        assert(recovery_rule("fixture",NULL,buffer,sizeof(buffer)) && !strcmp(buffer,"policy"));
+        assert(wifi_rule("fixture",NULL,buffer,sizeof(buffer)) && !strcmp(buffer,"dummy"));
+        assert(recovery_rule("fixture","",NULL,0));
         assert(wifi_rule("fixture", "", NULL, 0));
         assert(!wifi_rule("fixture", NULL, buffer, sizeof(buffer)));
         NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
