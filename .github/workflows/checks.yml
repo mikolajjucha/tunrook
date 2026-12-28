@@ -2,11 +2,13 @@ name: macOS checks
 on:
   push:
     branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
   pull_request:
 permissions:
   contents: read
 concurrency:
-  group: checks-${{ github.ref }}
+  group: checks-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   test:
@@ -30,3 +32,50 @@ jobs:
       - run: cargo +stable test --locked
       - run: python3 tests/tunnel.py
       - run: ./tests/native.sh
+      - name: Validate release version
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        run: |
+          version=$(./packaging/version.sh)
+          test "$GITHUB_REF_TYPE" != tag || test "$GITHUB_REF_NAME" = "v$version"
+          test -s "packaging/$version.md"
+          test "$(uname -m)" = arm64
+      - name: Build and verify preview
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        run: |
+          brew install openvpn wireguard-tools wireguard-go bash strongswan
+          export PATH="$(brew --prefix openssl)/bin:$PATH"
+          curl -qfsSL --retry 3 https://github.com/mikolajjucha/tunrook/releases/download/v0.8.0/Tunrook-0.8.0-third-party-sources.tar.gz -o target/sources.tar.gz
+          ./packaging/prepare.sh target/sources.tar.gz
+          version=$(./packaging/version.sh)
+          mkdir target/release
+          cp target/preview-"$version".*/* target/release/
+          cp "packaging/$version.md" target/release/notes.md
+          echo "Built and tested on macOS $(sw_vers -productVersion) (arm64)." >> target/release/notes.md
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
+        with:
+          name: preview
+          path: target/release/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+  publish:
+    needs: test
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview
+          path: release
+      - name: Publish verified pre-release
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: ../packaging/publish.sh
