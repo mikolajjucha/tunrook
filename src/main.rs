@@ -1,3 +1,4 @@
+mod editor;
 mod menu;
 mod openvpn;
 mod ovpn_config;
@@ -49,30 +50,25 @@ async fn page_result(cx: &AsyncApp) -> String {
 }
 
 impl Dashboard {
-    fn edit(&mut self, cx: &mut Context<Self>) {
-        if self.session.is_some() {
-            return;
-        }
-        if self.editing {
+    fn edit(&mut self, kind: Option<Kind>, cx: &mut Context<Self>) {
+        if self.session.is_some() || self.editing {
             return;
         }
         self.editing = true;
-        unsafe extern "C" {
-            fn show_form();
-        }
         cx.spawn(async move |this, cx| {
-            unsafe { show_form() };
-            let result = openconnect::parse_form(&page_result(cx).await);
+            let result = editor::edit(kind, cx).await;
             let _ = this.update(cx, |view, cx| {
                 view.editing = false;
-                match result {
-                    Ok(Some(g)) if !view.gateways.contains(&g) => {
-                        let mut rows = view.gateways.clone();
-                        rows.push(g);
-                        view.persist(rows);
+                if let Some(target) = result {
+                    view.error = None;
+                    match target {
+                        Target::Imported(kind, name) => {
+                            let names = view.imported(kind);
+                            names.push(name);
+                            names.sort();
+                        }
+                        Target::OpenConnect(g) => view.gateways.push(g),
                     }
-                    Err(e) => view.error = Some(e),
-                    _ => {}
                 }
                 cx.notify();
             });
@@ -193,7 +189,8 @@ impl Dashboard {
             Some(_) => AMBER,
             None => IDLE,
         };
-        let mut line = row(name, protocol.into(), dot);
+        let busy = active.is_some_and(|s| s.status != "Interface up · no recent handshake");
+        let mut line = row(name, protocol.into(), dot, idx, busy);
         if active.is_none() {
             let item = target.clone();
             line = line.child(
@@ -346,7 +343,7 @@ fn logo() -> std::sync::Arc<Image> {
 const BG: u32 = 0x202126;
 const PANEL: u32 = 0x26272d;
 const LINE: u32 = 0x35373f;
-const HOVER: u32 = 0x373a44;
+
 const MUTED: u32 = 0xa7acb9;
 const IDLE: u32 = 0x686e7d;
 const BLUE: u32 = 0x96befa;
@@ -362,12 +359,16 @@ fn action(id: impl Into<ElementId>, label: &'static str, color: u32) -> Stateful
         .items_center()
         .h(px(23.))
         .px(px(6.))
-        .rounded(px(4.))
+        .rounded(px(5.))
+        .when(
+            matches!(label, "Connect" | "Stop" | "+ Add" | "+ Add gateway"),
+            |s| s.bg(rgb(color).opacity(0.09)),
+        )
         .cursor_pointer()
         .text_size(px(12.))
         .text_color(rgb(color))
-        .hover(|s| s.bg(rgb(HOVER)))
-        .active(|s| s.bg(rgb(LINE)))
+        .hover(move |s| s.bg(rgb(color).opacity(0.17)))
+        .active(move |s| s.bg(rgb(color).opacity(0.26)))
         .child(label)
 }
 fn heading(title: &'static str) -> Div {
@@ -384,25 +385,57 @@ fn heading(title: &'static str) -> Div {
         .font_weight(FontWeight::MEDIUM)
         .child(title)
 }
-fn row(name: String, detail: String, color: u32) -> Div {
+fn indicator(color: u32, id: usize, busy: bool) -> AnyElement {
+    unsafe extern "C" {
+        fn reduce_motion() -> i32;
+    }
+    let base = div()
+        .relative()
+        .flex_none()
+        .size(px(12.))
+        .flex()
+        .items_center()
+        .justify_center();
+    if busy && color == AMBER && unsafe { reduce_motion() } == 0 {
+        return base
+            .with_animation(
+                ("progress", id),
+                Animation::new(Duration::from_millis(900)).repeat(),
+                |ring, t| {
+                    let head = (t * 12.) as usize;
+                    ring.children((0..12).map(move |i| {
+                        let a = std::f32::consts::TAU * i as f32 / 12.;
+                        div()
+                            .absolute()
+                            .left(px(5. + 4.8 * a.sin()))
+                            .top(px(5. - 4.8 * a.cos()))
+                            .size(px(2.))
+                            .rounded_full()
+                            .bg(rgb(AMBER))
+                            .opacity(1. - ((head + 12 - i) % 12) as f32 * 0.073)
+                    }))
+                },
+            )
+            .into_any_element();
+    }
+    base.rounded_full()
+        .when(color != IDLE, |s| s.bg(rgb(color).opacity(0.16)))
+        .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
+        .into_any_element()
+}
+fn row(name: String, detail: String, color: u32, id: usize, busy: bool) -> Div {
     div()
         .flex()
         .items_center()
         .gap(px(5.))
         .h(px(35.))
-        .pl(px(15.))
+        .pl(px(11.))
         .pr(px(7.))
         .border_b_1()
         .border_color(rgb(LINE))
         .hover(|s| s.bg(rgb(0x2a2c33)))
-        .child(
-            div()
-                .size(px(7.))
-                .mr(px(4.))
-                .flex_none()
-                .rounded_full()
-                .bg(rgb(color)),
-        )
+        .when(color == GREEN, |s| s.bg(rgb(0x212d2b)))
+        .child(indicator(color, id, busy))
         .child(div().flex_1().min_w_0().truncate().child(name))
         .child(
             div()
@@ -422,8 +455,25 @@ impl Render for Dashboard {
             .overflow_y_scroll()
             .child(
                 heading("WireGuard").child(
-                    action("import", "Import .conf", BLUE)
-                        .on_click(cx.listener(|v, _, _, cx| v.import(Kind::WireGuard, cx))),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(
+                            action("import", "Import .conf", MUTED)
+                                .on_click(cx.listener(|v, _, _, cx| v.import(Kind::WireGuard, cx))),
+                        )
+                        .child(
+                            action("add-conf", "+ Add", BLUE)
+                                .when(self.session.is_some(), |s| s.opacity(0.45))
+                                .when(self.session.is_none(), |s| {
+                                    s.on_click(
+                                        cx.listener(|v, _, _, cx| {
+                                            v.edit(Some(Kind::WireGuard), cx)
+                                        }),
+                                    )
+                                }),
+                        ),
                 ),
             );
         for (i, name) in self.wg.iter().enumerate() {
@@ -431,8 +481,23 @@ impl Render for Dashboard {
         }
         list = list.child(
             heading("OpenVPN").child(
-                action("ovpn-import", "Import .ovpn", BLUE)
-                    .on_click(cx.listener(|v, _, _, cx| v.import(Kind::OpenVpn, cx))),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(
+                        action("ovpn-import", "Import .ovpn", MUTED)
+                            .on_click(cx.listener(|v, _, _, cx| v.import(Kind::OpenVpn, cx))),
+                    )
+                    .child(
+                        action("add-ovpn", "+ Add", BLUE)
+                            .when(self.session.is_some(), |s| s.opacity(0.45))
+                            .when(self.session.is_none(), |s| {
+                                s.on_click(
+                                    cx.listener(|v, _, _, cx| v.edit(Some(Kind::OpenVpn), cx)),
+                                )
+                            }),
+                    ),
             ),
         );
         for (i, name) in self.ovpn.iter().enumerate() {
@@ -449,7 +514,7 @@ impl Render for Dashboard {
                         s.opacity(0.45)
                     })
                     .when(!self.unreadable && self.session.is_none(), |s| {
-                        s.on_click(cx.listener(|v, _, _, cx| v.edit(cx)))
+                        s.on_click(cx.listener(|v, _, _, cx| v.edit(None, cx)))
                     }),
             ),
         );
@@ -496,7 +561,13 @@ impl Render for Dashboard {
                     "Disconnected" => IDLE,
                     _ => AMBER,
                 };
-                let mut line = row(p.name.clone(), p.state.clone(), dot);
+                let mut line = row(
+                    p.name.clone(),
+                    p.state.clone(),
+                    dot,
+                    i + self.wg.len() + self.ovpn.len() + self.gateways.len(),
+                    true,
+                );
                 if let Some((label, _)) = p.action() {
                     let profile = p.clone();
                     line =

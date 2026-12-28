@@ -1,5 +1,6 @@
 // Local AppKit integration test. No server, real credentials or administrator access.
 #import "../src/auth.m"
+#import "../src/editor.m"
 #import "../src/form.m"
 #include <assert.h>
 
@@ -16,6 +17,43 @@ static void paste_fixture(NSTextField *field, NSString *value) {
     assert([editor readSelectionFromPasteboard:test type:NSPasteboardTypeString]);
     assert([editor.string isEqualToString:value]);
     [test releaseGlobally];
+}
+
+static void check_editors(NSWindow *window) {
+    for (int kind = 0; kind < 3; kind++) {
+        NSRect original = window.frame;
+        show_editor(kind);
+        assert(editor.window == window && !window.attachedSheet);
+        NSString *key = kind == 2 ? @"gateway" : @"name";
+        paste_fixture((NSTextField *)editor.fields[key], @"demo.invalid");
+        NSButton *submit = nil;
+        for (NSView *v in window.contentView.subviews.lastObject.subviews)
+            if ([v isKindOfClass:NSButton.class] && [(NSButton *)v tag] == 1)
+                submit = (NSButton *)v;
+        assert(submit);
+        if (kind != 2) {
+            [submit performClick:nil];
+            assert(editor.sections[0].hidden && !editor.sections[1].hidden && !request);
+        }
+        [submit performClick:nil];
+        size_t length = 0;
+        const void *bytes = editor_input(&length);
+        assert(bytes && length && !submit.enabled);
+        NSDictionary *data = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes
+                                                                                    length:length]
+                                                             options:0
+                                                               error:nil];
+        assert([data[key] isEqual:@"demo.invalid"]);
+        editor_reply("Try again");
+        assert(submit.enabled && [editor.fields[key].stringValue isEqual:@"demo.invalid"]);
+        if (kind == 1) {
+            [submit performClick:nil];
+            editor_reply(NULL);
+        } else
+            cancel_login();
+        assert(!editor && NSEqualSizes(original.size, window.frame.size));
+        assert(editor_input(&length) && length == 0);
+    }
 }
 
 static void check_page(NSWindow *parent) {
@@ -66,6 +104,7 @@ int main(void) {
         assert(paste.action == @selector(paste:) && [paste.keyEquivalent isEqualToString:@"v"]);
         [window center];
         [window makeKeyAndOrderFront:nil];
+        check_editors(window);
         show_remove("Synthetic", 1);
         assert(window.visible && !window.attachedSheet);
         cancel_login();

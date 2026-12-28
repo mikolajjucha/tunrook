@@ -3,6 +3,7 @@ use std::{path::Path, process::Command};
 fn main() {
     for name in [
         "src/form.m",
+        "src/editor.m",
         "src/dns.m",
         "src/menu.m",
         "src/login.m",
@@ -31,6 +32,7 @@ fn main() {
             "src/login.m",
             "src/keychain.m",
             "src/form.m",
+            "src/editor.m",
             "src/auth.m",
             "src/sso.m",
         ])

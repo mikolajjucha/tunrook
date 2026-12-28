@@ -20,8 +20,8 @@ Built with Rust, [GPUI](https://www.gpui.rs/) and AppKit. Bring your own VPN ser
 
 | Connection | Get started | Highlights |
 | --- | --- | --- |
-| [WireGuard](docs/profiles.md#wireguard) | **Import .conf** | Multiple peers, split routes, IPv6 and handshake status |
-| [OpenVPN](docs/profiles.md#openvpn) | **Import .ovpn** | PEM and PKCS#12, encrypted keys and [split DNS](docs/profiles.md#dns) |
+| [WireGuard](docs/profiles.md#wireguard) | **+ Add** or **Import .conf** | Multiple peers, split routes, IPv6 and handshake status |
+| [OpenVPN](docs/profiles.md#openvpn) | **+ Add** or **Import .ovpn** | PEM and PKCS#12, encrypted keys and [split DNS](docs/profiles.md#dns) |
 | [OpenConnect](docs/profiles.md#openconnect) | **+ Add gateway** | Passwords, MFA and browser sign-in on supported gateways |
 | [macOS VPN](docs/profiles.md#system-vpn) | Expand **macOS VPN** | Start and stop existing system services |
 
@@ -52,7 +52,7 @@ The build produces a locally signed app. macOS asks for administrator approval w
 
 <img align="right" src="docs/images/gateway.png" width="365" alt="Add an OpenConnect gateway by entering its address and selecting a protocol">
 
-1. Import a profile or add a gateway such as `vpn.example.com`.
+1. Choose **+ Add** to create a profile, import a file or add a gateway such as `vpn.example.com`.
 2. Choose **Connect**. If the gateway asks for credentials or an MFA code, enter them in the same window. **⌘V** pastes and **Esc** cancels.
 3. Press **⌘W** to hide the dashboard. Click the rook in the menu bar to see status, stop a tunnel or start another one.
 

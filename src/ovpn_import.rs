@@ -68,6 +68,37 @@ fn load(base: &Path, name: &str, tag: &str) -> Result<Zeroizing<Vec<u8>>, String
     Ok(data)
 }
 
+pub(super) fn append_file(
+    out: &mut String,
+    base: &Path,
+    name: &str,
+    tag: &str,
+) -> Result<(), String> {
+    let bytes = load(base, name, tag)?;
+    out.push_str(&format!("<{tag}>\n"));
+    if tag == "pkcs12" {
+        if bytes.first() != Some(&0x30) {
+            return Err("Expected a binary PKCS#12 file.".into());
+        }
+        for chunk in bytes.chunks(48) {
+            BASE64_STANDARD.encode_string(chunk, out);
+            out.push('\n');
+        }
+    } else {
+        let pem = std::str::from_utf8(&bytes).map_err(|_| "Expected PEM or OpenVPN key text.")?;
+        if pem.contains(['<', '>', '\0']) {
+            return Err("Invalid certificate or key contents.".into());
+        }
+        out.push_str(pem.trim());
+        out.push('\n');
+    }
+    out.push_str(&format!("</{tag}>\n"));
+    if out.len() > LIMIT {
+        return Err("Combined profile exceeds 256 KB.".into());
+    }
+    Ok(())
+}
+
 pub fn import(path: &Path, input: &str) -> Result<Zeroizing<String>, String> {
     let base = path.parent().ok_or("Missing profile folder.")?;
     let mut out = Zeroizing::new(String::with_capacity(LIMIT));
@@ -92,29 +123,7 @@ pub fn import(path: &Path, input: &str) -> Result<Zeroizing<String>, String> {
                 }
                 out.push_str(&format!("key-direction {d}\n"));
             }
-            let bytes = load(base, name, tag)?;
-            out.push_str(&format!("<{tag}>\n"));
-            if tag == "pkcs12" {
-                if bytes.first() != Some(&0x30) {
-                    return Err("Expected a binary PKCS#12 file.".into());
-                }
-                for chunk in bytes.chunks(48) {
-                    BASE64_STANDARD.encode_string(chunk, &mut out);
-                    out.push('\n');
-                }
-            } else {
-                let pem =
-                    std::str::from_utf8(&bytes).map_err(|_| "Expected PEM or OpenVPN key text.")?;
-                if pem.contains(['<', '>', '\0']) {
-                    return Err("Invalid certificate or key contents.".into());
-                }
-                out.push_str(pem.trim());
-                out.push('\n');
-            }
-            out.push_str(&format!("</{tag}>\n"));
-            if out.len() > LIMIT {
-                return Err("Combined profile exceeds 256 KB.".into());
-            }
+            append_file(&mut out, base, name, tag)?;
             continue;
         }
         out.push_str(raw);

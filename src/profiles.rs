@@ -65,10 +65,6 @@ impl Kind {
             .and_then(|s| s.to_str())
             .unwrap_or_default()
             .trim();
-        if name.is_empty() || name.len() > 180 || name.chars().any(|c| c.is_control()) {
-            return Err("Invalid profile name.".into());
-        }
-        let account = CString::new(name).map_err(|_| "Invalid file name.")?;
         let file = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -88,6 +84,14 @@ impl Kind {
             Self::WireGuard => wg_config::parse(&data)?,
             Self::OpenVpn => crate::ovpn_import::import(path, &data)?,
         };
+        self.store(name, &config)
+    }
+    pub(super) fn store(self, name: &str, config: &str) -> Result<String, String> {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 180 || name.chars().any(|c| c.is_control()) {
+            return Err("Invalid profile name.".into());
+        }
+        let account = CString::new(name).map_err(|_| "Invalid file name.")?;
         check(unsafe { profile_add(self, account.as_ptr(), config.as_ptr(), config.len()) })?;
         Ok(name.into())
     }

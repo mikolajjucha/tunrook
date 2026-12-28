@@ -4,7 +4,7 @@ use std::{collections::HashSet, fmt::Write, net::IpAddr};
 use zeroize::Zeroizing;
 pub const LIMIT: usize = 256 * 1024;
 
-fn network(value: &str) -> bool {
+pub(super) fn network(value: &str) -> bool {
     let (address, prefix) = value
         .split_once('/')
         .map_or((value, None), |(a, b)| (a, Some(b)));
@@ -16,7 +16,7 @@ fn network(value: &str) -> bool {
             .is_ok_and(|n| n <= if ip.is_ipv4() { 32 } else { 128 })
     })
 }
-fn hostname(value: &str) -> bool {
+pub(super) fn hostname(value: &str) -> bool {
     value.len() <= 253
         && value.trim_end_matches('.').split('.').all(|s| {
             !s.is_empty()
@@ -26,7 +26,7 @@ fn hostname(value: &str) -> bool {
                 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
         })
 }
-fn endpoint(value: &str) -> bool {
+pub(super) fn endpoint(value: &str) -> bool {
     let Some((host, port)) = value.rsplit_once(':') else {
         return false;
     };
@@ -37,13 +37,13 @@ fn endpoint(value: &str) -> bool {
                 .and_then(|s| s.strip_suffix(']'))
                 .is_some_and(|s| s.parse::<std::net::Ipv6Addr>().is_ok()))
 }
-fn key(value: &str) -> bool {
+pub(super) fn key(value: &str) -> bool {
     let mut bytes = Zeroizing::new([0u8; 32]);
     value.len() == 44
         && BASE64_STANDARD.decode_slice(value, &mut bytes[..]) == Ok(32)
         && bytes.iter().any(|b| *b != 0)
 }
-fn list(value: &str, valid: impl Fn(&str) -> bool) -> bool {
+pub(super) fn list(value: &str, valid: impl Fn(&str) -> bool) -> bool {
     value.split(',').all(|item| valid(item.trim()))
 }
 

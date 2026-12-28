@@ -8,6 +8,11 @@ static __weak NSWindow *host;
 @property(nonatomic, weak) NSResponder *previous;
 @property(nonatomic) NSRect original;
 @property(nonatomic) BOOL removal;
+@property(nonatomic) BOOL saving;
+@property(nonatomic, copy) BOOL (^submit)(void);
+@property(nonatomic, strong) NSButton *primary;
+@property(nonatomic, strong) NSTextField *error;
+@property(nonatomic, strong) NSProgressIndicator *progress;
 
 @property(nonatomic, copy) void (^finish)(BOOL);
 @end
@@ -15,8 +20,20 @@ static TunrookPage *page;
 
 @implementation TunrookPage
 - (void)respond:(NSButton *)sender {
-    if (self != page)
+    if (self != page || self.saving)
         return;
+    if (sender.tag == 1 && self.submit) {
+        if (!self.submit())
+            return;
+        self.saving = YES;
+        self.error.stringValue = @"";
+        sender.title = @"Saving…";
+        [self.progress startAnimation:nil];
+        for (NSView *v in self.subviews)
+            if ([v isKindOfClass:NSButton.class])
+                [(NSButton *)v setEnabled:NO];
+        return;
+    }
     void (^finish)(BOOL) = self.finish;
     dismiss_page(self.body);
     finish(sender.tag == 1);
@@ -85,8 +102,8 @@ static NSButton *button(NSString *label, BOOL primary, CGFloat right) {
     return b;
 }
 
-void present_page(NSString *title, NSString *detail, NSView *body, NSView *focus, NSString *submit,
-                  void (^finish)(BOOL)) {
+static void present(NSString *title, NSString *detail, NSView *body, NSView *focus,
+                    NSString *submit, void (^finish)(BOOL), CGFloat feedback) {
     // A reconnect challenge takes priority over an unfinished deletion.
     if (page.removal)
         cancel_login();
@@ -118,7 +135,9 @@ void present_page(NSString *title, NSString *detail, NSView *body, NSView *focus
             ? ceil([note.cell cellSizeForBounds:NSMakeRect(0, 0, inner, CGFLOAT_MAX)].height) + 10
             : 0;
     CGFloat docHeight = body.frame.size.height + noteHeight;
-    CGFloat height = MAX(host.contentView.bounds.size.height, MIN(web ? 640 : 490, docHeight + 90));
+
+    CGFloat height =
+        MAX(host.contentView.bounds.size.height, MIN(web ? 640 : 490, docHeight + 90 + feedback));
     NSRect screen = (host.screen ?: NSScreen.mainScreen).visibleFrame;
     height = MIN(height, screen.size.height - 48);
     width = MIN(width, screen.size.width);
@@ -140,7 +159,7 @@ void present_page(NSString *title, NSString *detail, NSView *body, NSView *focus
     page.heading.frame = NSMakeRect(pad, height - 31, width - 2 * pad, 20);
     page.heading.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
     [page addSubview:page.heading];
-    NSRect area = NSMakeRect(pad, 48, width - 2 * pad, height - 90);
+    NSRect area = NSMakeRect(pad, 48 + feedback, width - 2 * pad, height - 90 - feedback);
     if (web) {
         body.frame = NSInsetRect(area, -pad, 0);
         body.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -148,6 +167,7 @@ void present_page(NSString *title, NSString *detail, NSView *body, NSView *focus
     } else {
         area = NSInsetRect(area, -5, -5);
         NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:area];
+
         scroll.drawsBackground = NO;
         scroll.hasVerticalScroller = YES;
         scroll.autohidesScrollers = YES;
@@ -174,6 +194,7 @@ void present_page(NSString *title, NSString *detail, NSView *body, NSView *focus
     CGFloat right = width - 10;
     if (submit) {
         NSButton *ok = button(submit, YES, right);
+        page.primary = ok;
         if (page.removal) {
             ok.hasDestructiveAction = YES;
             ok.keyEquivalent = @"";
@@ -184,7 +205,75 @@ void present_page(NSString *title, NSString *detail, NSView *body, NSView *focus
     [NSApp unhide:nil];
     [host makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+    if (!web)
+        reveal_view(body);
     [host makeFirstResponder:focus];
     if (focus && !web)
         [focus scrollRectToVisible:focus.bounds];
+}
+void present_page(NSString *title, NSString *detail, NSView *body, NSView *focus, NSString *submit,
+                  void (^finish)(BOOL)) {
+    present(title, detail, body, focus, submit, finish, 0);
+}
+void page_action(NSView *body, NSString *title) {
+    if (page.body == body)
+        page.primary.title = title;
+}
+void present_editor(NSString *title, NSView *body, NSView *focus, BOOL (^submit)(void),
+                    void (^cancel)(void)) {
+    present(
+        title, nil, body, focus, @"Save profile",
+        ^(BOOL accepted) {
+          (void)accepted;
+          cancel();
+        },
+        36);
+    if (!page || page.body != body)
+        return;
+    page.submit = submit;
+    if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        page.progress = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(16, 16, 16, 16)];
+        page.progress.style = NSProgressIndicatorStyleSpinning;
+        page.progress.controlSize = NSControlSizeSmall;
+        page.progress.displayedWhenStopped = NO;
+        [page addSubview:page.progress];
+    }
+}
+void page_error(NSView *body, NSString *message) {
+    if (page.body != body)
+        return;
+    page.saving = NO;
+    [page.progress stopAnimation:nil];
+    for (NSView *v in page.subviews)
+        if ([v isKindOfClass:NSButton.class]) {
+            [(NSButton *)v setEnabled:YES];
+            if ([(NSButton *)v tag] == 1)
+                [(NSButton *)v setTitle:@"Save profile"];
+        }
+    if (!page.error) {
+        page.error = [NSTextField wrappingLabelWithString:@""];
+        page.error.textColor = NSColor.systemRedColor;
+        page.error.font = [NSFont systemFontOfSize:12];
+        page.error.frame = NSMakeRect(16, 43, page.bounds.size.width - 32, 32);
+        page.error.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
+        [page addSubview:page.error];
+    }
+    page.error.stringValue = message;
+    page.error.toolTip = message;
+}
+
+int reduce_motion(void) {
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+
+void reveal_view(NSView *view) {
+    if (reduce_motion())
+        return;
+    view.alphaValue = 0;
+    [NSAnimationContext
+        runAnimationGroup:^(NSAnimationContext *context) {
+          context.duration = 0.15;
+          view.animator.alphaValue = 1;
+        }
+        completionHandler:nil];
 }

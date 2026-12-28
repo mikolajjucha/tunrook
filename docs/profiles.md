@@ -4,7 +4,15 @@
 
 ## OpenVPN
 
-Install OpenVPN with `brew install openvpn`. Choose **Import .ovpn** and select a trusted UTF-8 client profile. The filename becomes the profile name. **×** removes the saved copy from the macOS login Keychain. WireGuard and OpenVPN can use the same name.
+Install OpenVPN with `brew install openvpn`. For manual setup, choose **+ Add** next to OpenVPN.
+
+1. In **Server**, name the connection, enter the host and port, then choose UDP or TCP and the sign-in method.
+2. Select **Next** to open **Identity**. Choose a CA certificate or a PKCS#12 bundle. Add client credentials and a TLS key if your provider requires them. You can pick individual files from different folders.
+3. Optionally open **DNS** for a list of resolver IPs and split domains separated by commas. Leave both blank to use the server settings. Choose **Save profile**.
+
+<img src="images/openvpn.png" width="370" alt="OpenVPN Identity tab with certificate and TLS key pickers">
+
+Already have a profile? Choose **Import .ovpn** and select a trusted UTF-8 client profile. The filename becomes the profile name. **×** removes the saved copy from the macOS login Keychain. WireGuard and OpenVPN can use the same name.
 
 ### Certificates and keys
 
@@ -47,7 +55,11 @@ Without DNS servers, existing settings stay in use. If the helper cannot install
 
 ## WireGuard
 
-Install the tools with `brew install wireguard-tools wireguard-go`. Click **Import .conf** and select a trusted WireGuard client configuration. Tunrook uses the filename as the profile name and stores the validated configuration in your macOS login Keychain. It leaves the original file untouched. Duplicate names are rejected. Use **×** to remove a saved profile.
+Install the tools with `brew install wireguard-tools wireguard-go`. For a single peer, choose **+ Add** next to WireGuard. In **Interface**, name the profile and paste your device address and private key. Choose **Next** and enter the peer endpoint with its port, public key and allowed IP ranges. Select **Save profile**. Keep the private key on this Mac.
+
+<img src="images/wireguard.png" width="370" alt="WireGuard Interface tab with a masked private key field and optional DNS, MTU and listen port">
+
+For multiple peers or an existing file, click **Import .conf** and select a trusted WireGuard client configuration. Tunrook uses the filename as the profile name and stores the validated configuration in your macOS login Keychain. It leaves the original file untouched. Duplicate names are rejected. Use **×** to remove a saved profile.
 
 - Supports IPv4 and IPv6, multiple peers, DNS, MTU, split and default routes, preshared keys and keepalive. Supply an interface address and private key, a public key and allowed IPs for each peer, and at least one endpoint.
 - Only UTF-8 files up to 256 KB are accepted. Shell hooks, SaveConfig and unsupported settings are rejected. Review DNS and routes before connecting.
