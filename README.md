@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/tunrook.png" alt="Tunrook — a macOS VPN client showing WireGuard, OpenVPN, OpenConnect and system profiles" width="100%">
+  <img src="docs/images/tunrook.png" alt="Tunrook — a macOS VPN client showing WireGuard, OpenVPN, IPsec and OpenConnect profiles" width="100%">
 </p>
 
 <p align="center">
@@ -20,13 +20,13 @@ Built with Rust, [GPUI](https://www.gpui.rs/) and AppKit. Bring your own VPN ser
 
 | Connection | Get started | Highlights |
 | --- | --- | --- |
-| [IPsec / IKEv2](docs/profiles.md#ipsec) | **FortiClient / FortiGate → IPsec VPN** | Pre-shared key, EAP username and password, optional IPv4 subnet |
-| [WireGuard](docs/profiles.md#wireguard) | **WireGuard** or **Import .conf** | Multiple peers, split routes, IPv6 and handshake status |
-| [OpenVPN](docs/profiles.md#openvpn) | **OpenVPN** or **Import .ovpn** | PEM and PKCS#12, encrypted keys and [split DNS](docs/profiles.md#dns) |
-| [OpenConnect](docs/profiles.md#openconnect) | **Other work VPN** | Passwords, MFA and browser sign-in on supported gateways |
-| [macOS VPN](docs/profiles.md#system-vpn) | Expand **macOS VPN** | Start and stop existing system services |
+| [IPsec / IKEv2](docs/profiles.md#ipsec) | **FortiGate → IPsec VPN** | Pre-shared key, EAP username and password, optional IPv4 subnet |
+| [WireGuard](docs/profiles.md#wireguard) | **WireGuard** or **Import configuration** (.conf) | Multiple peers, split routes, IPv6 and handshake status |
+| [OpenVPN](docs/profiles.md#openvpn) | **OpenVPN** or **Import configuration** (.ovpn) | PEM and PKCS#12, encrypted keys and [split DNS](docs/profiles.md#dns) |
+| [OpenConnect](docs/profiles.md#openconnect) | **Work VPN** | Passwords, MFA and browser sign-in on supported gateways |
+| [macOS VPN](docs/profiles.md#system-vpn) | Use the gear icon | Start and stop existing system services |
 
-For **FortiClient / FortiGate**, choose **SSL VPN** to connect with OpenConnect. **IPsec VPN** uses Homebrew strongSwan directly. Neither path requires FortiClient.
+For **FortiGate**, choose **SSL VPN** to connect with OpenConnect. **IPsec VPN** uses Homebrew strongSwan directly. Neither path requires FortiClient.
 
 Other work VPNs include AnyConnect, GlobalProtect, Pulse Secure, Juniper, F5 and Array. Sign-in options depend on the gateway and installed client.
 
@@ -56,7 +56,7 @@ The build produces a locally signed app. macOS asks for administrator approval w
 
 <img align="right" src="docs/images/setup.png" width="365" alt="New VPN offers FortiClient, other work VPNs, WireGuard, OpenVPN and file import">
 
-1. Choose **+ New VPN** to create a profile, import a file or add a gateway such as `vpn.example.com`.
+1. Choose **+ New VPN**. Drop a `.ovpn` or `.conf` file onto **Import configuration**, click to browse, or select a manual setup option.
 2. Choose **Connect**. If the gateway asks for credentials or an MFA code, enter them in the same window. **⌘V** pastes and **Esc** cancels.
 3. Press **⌘W** to hide the dashboard. Click the rook in the menu bar to see status, stop a tunnel or start another one.
 

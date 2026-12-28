@@ -9,7 +9,7 @@ pub struct Profile {
 }
 
 impl Profile {
-    fn parse(line: &str) -> Option<Self> {
+    pub(super) fn parse(line: &str) -> Option<Self> {
         let line = line.trim();
         let enabled = line.starts_with('*');
         let (state, rest) = line

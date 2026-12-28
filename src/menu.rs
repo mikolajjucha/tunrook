@@ -3,12 +3,17 @@ use gpui::Context;
 use serde::Serialize;
 
 unsafe extern "C" {
+    fn system_menu_enabled() -> i32;
+    pub(super) fn set_system_menu(enabled: i32);
     fn tunrook_install(view: *mut std::ffi::c_void, bytes: *const u8, len: usize);
     fn tunrook_poll() -> isize;
     fn tunrook_update(bytes: *const u8, len: usize, state: i32) -> bool;
     fn cancel_login();
     fn tunrook_hide();
     fn tunrook_show();
+}
+pub fn system_enabled() -> bool {
+    unsafe { system_menu_enabled() != 0 }
 }
 pub fn install(window: &gpui::Window) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -65,7 +70,11 @@ pub struct Menu {
 
 impl Dashboard {
     fn menu_model(&self) -> Menu {
-        let system = self.profiles.as_deref().unwrap_or_default();
+        let system = if self.system_menu {
+            self.profiles.as_deref().unwrap_or_default()
+        } else {
+            &[]
+        };
         let online = system.iter().any(|p| p.state == "Connected");
         let status = self
             .session
@@ -84,7 +93,11 @@ impl Dashboard {
             0
         };
         let mut rows = vec![Row::label(status)];
-        if let Some(error) = self.error.as_ref().or(self.read_error.as_ref()) {
+        if let Some(error) = self
+            .error
+            .as_ref()
+            .or(self.read_error.as_ref().filter(|_| self.system_menu))
+        {
             rows.push(Row::label(error));
         }
         let mut add = |section: &str, items: Vec<(String, Target)>| {
@@ -177,6 +190,21 @@ impl Dashboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn system_profiles_are_opt_in_and_never_counted_as_managed() {
+        let system=Profile::parse(r#"* (Connected) 12345678-ABCD-1234-ABCD-123456789012 VPN (provider) "Demo" [VPN:provider]"#).unwrap();
+        let mut view = Dashboard {
+            profiles: Some(vec![system]),
+            ..Default::default()
+        };
+        assert_eq!(view.count(), 0);
+        assert!(!view.menu_model().rows.iter().any(|r| r.profile));
+        assert_eq!(view.menu_model().state, 0);
+        view.system_menu = true;
+        assert!(view.menu_model().rows.iter().any(|r| r.profile && r.active));
+        assert_eq!(view.menu_model().state, 2);
+        assert_eq!(view.count(), 0);
+    }
     #[test]
     fn same_name_targets_remain_distinct() {
         let mut view = Dashboard {

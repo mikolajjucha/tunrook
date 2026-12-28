@@ -27,6 +27,7 @@ struct Dashboard {
     ovpn: Vec<String>,
     setup: Setup,
     show_system: bool,
+    system_menu: bool,
     gateways: Vec<openconnect::Gateway>,
     session: Option<session::Session>,
     editing: bool,
@@ -106,35 +107,46 @@ impl Dashboard {
             Kind::OpenVpn => &mut self.ovpn,
         }
     }
-    fn import(&mut self, kind: Kind, cx: &mut Context<Self>) {
+    fn count(&self) -> usize {
+        self.ipsec.len() + self.ovpn.len() + self.wg.len() + self.gateways.len()
+    }
+    fn import(&mut self, dropped: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
         if self.editing {
             return;
         }
-        let picker = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(format!("Import .{}", kind.extension()).into()),
+        let picker = dropped.is_none().then(|| {
+            cx.prompt_for_paths(PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some("Import VPN".into()),
+            })
         });
         self.editing = true;
+        self.error = None;
         cx.spawn(async move |this, cx| {
-            let result = match picker.await {
-                Ok(Ok(Some(files))) => {
-                    if let Some(path) = files.into_iter().next() {
-                        cx.background_executor()
-                            .spawn(async move { kind.import(&path).map(Some) })
-                            .await
-                    } else {
-                        Ok(None)
-                    }
-                }
-                Ok(Ok(None)) => Ok(None),
-                _ => Err("Could not open the file picker.".into()),
+            let selected = match picker {
+                None => Ok(dropped),
+                Some(picker) => match picker.await {
+                    Ok(Ok(files)) => Ok(files.and_then(|mut paths| paths.pop())),
+                    _ => Err("Could not open the file picker.".to_owned()),
+                },
             };
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    selected?
+                        .map(|path| {
+                            let kind = Kind::from_path(&path)?;
+                            kind.import(&path).map(|name| (kind, name))
+                        })
+                        .transpose()
+                })
+                .await;
             let _ = this.update(cx, |v, cx| {
                 v.editing = false;
                 match result {
-                    Ok(Some(name)) => {
+                    Ok(Some((kind, name))) => {
                         v.setup = Setup::Connections;
                         v.imported(kind).push(name);
                         v.imported(kind).sort();
@@ -298,7 +310,10 @@ impl Dashboard {
     }
 
     fn new(cx: &mut Context<Self>) -> Self {
-        let mut view = Self::default();
+        let mut view = Self {
+            system_menu: menu::system_enabled(),
+            ..Self::default()
+        };
         for kind in [Kind::WireGuard, Kind::OpenVpn, Kind::Ipsec] {
             match kind.list() {
                 Ok(names) => *view.imported(kind) = names,
@@ -309,15 +324,12 @@ impl Dashboard {
             Ok(rows) => view.gateways = rows,
             Err(_) => view.unreadable = true,
         }
-        if view.ipsec.is_empty()
-            && view.wg.is_empty()
-            && view.ovpn.is_empty()
-            && view.gateways.is_empty()
-            && !view.unreadable
-        {
+        if view.count() == 0 && !view.unreadable {
             view.setup = Setup::Choose;
         }
-        view.refresh(None, cx);
+        if view.system_menu {
+            view.refresh(None, cx);
+        }
         cx.spawn(async move |this, cx| {
             let mut tick = 0;
             loop {
@@ -344,7 +356,7 @@ impl Dashboard {
                             }
                         }
                         view.sync_menu(cx);
-                        if tick == 0 {
+                        if tick == 0 && (view.show_system || view.system_menu) {
                             view.refresh(None, cx);
                         }
                     })
@@ -495,11 +507,7 @@ impl Render for Dashboard {
                         }),
                 ),
             );
-        if self.ipsec.is_empty()
-            && self.wg.is_empty()
-            && self.ovpn.is_empty()
-            && self.gateways.is_empty()
-        {
+        if self.count() == 0 {
             list = list.child(
                 div()
                     .px_3()
@@ -545,24 +553,51 @@ impl Render for Dashboard {
             ));
         }
         let profiles = self.profiles.as_deref().unwrap_or_default();
-        if !profiles.is_empty() {
-            list = list.child(
-                heading(if self.show_system {
-                    "▾  macOS VPN"
-                } else {
-                    "▸  macOS VPN"
-                })
-                .text_color(rgb(MUTED))
-                .id("macos")
-                .cursor_pointer()
-                .child(profiles.len().to_string())
-                .on_click(cx.listener(|v, _, _, cx| {
-                    v.show_system = !v.show_system;
-                    cx.notify();
-                })),
-            );
-        }
         if self.show_system {
+            list = div()
+                .id("system-profiles")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(
+                    heading("macOS VPN").child(action("done", "Done", BLUE).on_click(cx.listener(
+                        |v, _, _, cx| {
+                            v.show_system = false;
+                            cx.notify();
+                        },
+                    ))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .h(px(38.))
+                        .px_3()
+                        .text_size(px(12.))
+                        .child("Show system profiles in menu bar")
+                        .child(
+                            action(
+                                "system-menu",
+                                if self.system_menu { "On" } else { "Off" },
+                                if self.system_menu { GREEN } else { MUTED },
+                            )
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.system_menu = !v.system_menu;
+                                unsafe { menu::set_system_menu(v.system_menu.into()) };
+                                cx.notify();
+                            })),
+                        ),
+                );
+            if profiles.is_empty() && self.read_error.is_none() {
+                list = list.child(div().p_3().text_color(rgb(MUTED)).text_size(px(12.)).child(
+                    if self.profiles.is_none() {
+                        "Loading…"
+                    } else {
+                        "No system profiles."
+                    },
+                ));
+            }
             for (i, p) in profiles.iter().enumerate() {
                 let dot = match p.state.as_str() {
                     "Connected" => GREEN,
@@ -588,29 +623,35 @@ impl Render for Dashboard {
                 }
                 list = list.child(line);
             }
+            if let Some(error) = self.read_error.clone() {
+                list = list.child(div().p_2().text_color(rgb(RED)).child(error));
+            }
+            list = list.child(
+                div().p_2().flex().child(
+                    action("open-settings", "Open System Settings ↗", BLUE)
+                        .on_click(|_, _, cx| cx.open_url(SETTINGS)),
+                ),
+            );
         }
-        if let Some(error) = self.read_error.clone() {
-            list = list.child(div().p_2().text_color(rgb(RED)).child(error));
-        }
-        let n = self.ipsec.len()
-            + self.ovpn.len()
-            + self.wg.len()
-            + self.gateways.len()
-            + profiles.len();
-        let status = self
-            .session
-            .as_ref()
-            .map(|s| s.status.to_owned())
-            .unwrap_or_else(|| {
-                let online = profiles.iter().filter(|p| p.state == "Connected").count();
-                if online > 0 {
-                    format!("{online} connected")
-                } else if n == 0 {
-                    "No profiles yet".into()
-                } else {
-                    "Disconnected".into()
-                }
-            });
+        let n = if self.show_system {
+            profiles.len()
+        } else {
+            self.count()
+        };
+        let status = if self.show_system {
+            "System profiles".to_owned()
+        } else {
+            self.session
+                .as_ref()
+                .map(|s| s.status.to_owned())
+                .unwrap_or_else(|| {
+                    if n == 0 {
+                        "No profiles yet".into()
+                    } else {
+                        "Disconnected".into()
+                    }
+                })
+        };
         let mut panel = div()
             .size_full()
             .flex()
@@ -619,7 +660,7 @@ impl Render for Dashboard {
             .text_color(rgb(0xdcdfe6))
             .text_size(px(13.))
             .child(
-                if self.setup != Setup::Connections && self.session.is_none() {
+                if !self.show_system && self.setup != Setup::Connections && self.session.is_none() {
                     self.setup_page(cx)
                 } else {
                     list
@@ -669,7 +710,13 @@ impl Render for Dashboard {
                     action("settings", "⚙︎", MUTED)
                         .text_size(px(16.))
                         .tooltip(|_, cx| cx.new(|_| SettingsHint).into())
-                        .on_click(|_, _, cx| cx.open_url(SETTINGS)),
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.show_system = !v.show_system;
+                            if v.show_system {
+                                v.refresh(None, cx);
+                            }
+                            cx.notify();
+                        })),
                 ),
         )
     }
@@ -710,7 +757,7 @@ impl Render for SettingsHint {
             .text_color(rgb(0xdcdfe6))
             .text_size(px(12.))
             .p_2()
-            .child("Open macOS VPN settings")
+            .child("System VPN settings")
     }
 }
 fn remove_button(idx: usize) -> Stateful<Div> {

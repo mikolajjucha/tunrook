@@ -158,3 +158,10 @@ BOOL tunrook_update(const uint8_t *bytes, size_t length, int state) {
     statusItem.button.toolTip = [@"Tunrook · " stringByAppendingString:rows.firstObject[@"title"]];
     return YES;
 }
+
+int system_menu_enabled(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:@"ShowSystemVPNInMenu"];
+}
+void set_system_menu(int enabled) {
+    [NSUserDefaults.standardUserDefaults setBool:enabled != 0 forKey:@"ShowSystemVPNInMenu"];
+}

@@ -4,7 +4,7 @@
 
 ## IPsec
 
-Install strongSwan with `brew install strongswan`. Choose **+ New VPN → FortiClient / FortiGate → IPsec VPN · IKEv2**. Tunrook starts strongSwan for the session. Leave any other strongSwan daemon stopped.
+Install strongSwan with `brew install strongswan`. Choose **+ New VPN → FortiGate → IPsec VPN · IKEv2**. Tunrook starts strongSwan for the session. Leave any other strongSwan daemon stopped.
 
 <img src="images/ipsec.png" width="370" alt="IPsec profile with example gateway, EAP username and a masked key field">
 
@@ -30,9 +30,11 @@ Install OpenVPN with `brew install openvpn`. For manual setup, choose **+ New VP
 
 <img src="images/openvpn.png" width="370" alt="OpenVPN Identity tab with certificate and TLS key pickers">
 
-Already have a profile? Choose **Import .ovpn** and select a trusted UTF-8 client profile. The filename becomes the profile name. **×** removes the saved copy from the macOS login Keychain. WireGuard and OpenVPN can use the same name.
+Already have a profile? Choose **Import configuration** (.ovpn) and select a trusted UTF-8 client profile. The filename becomes the profile name. **×** removes the saved copy from the macOS login Keychain. WireGuard and OpenVPN can use the same name.
 
 ### Certificates and keys
+
+For pfSense exports, keep the `.ovpn`, `.p12` and TLS key files together and import only the `.ovpn`. A quoted certificate name such as `verify-x509-name "openvpn-server" name` keeps its verification mode. Lines starting with `#` are comments and do not install routes.
 
 Use `client`, `dev tun`, a `remote` and a CA certificate or PKCS#12 bundle. Inline blocks and external files can be mixed. For example, a profile can reference these files relative to the selected `.ovpn` file.
 
@@ -77,7 +79,7 @@ Install the tools with `brew install wireguard-tools wireguard-go`. For a single
 
 <img src="images/wireguard.png" width="370" alt="WireGuard device address, private key and optional DNS fields">
 
-For multiple peers or an existing file, click **Import .conf** and select a trusted WireGuard client configuration. Tunrook uses the filename as the profile name and stores the validated configuration in your macOS login Keychain. It leaves the original file untouched. Duplicate names are rejected. Use **×** to remove a saved profile.
+For multiple peers or an existing file, click **Import configuration** (.conf) and select a trusted WireGuard client configuration. Tunrook uses the filename as the profile name and stores the validated configuration in your macOS login Keychain. It leaves the original file untouched. Duplicate names are rejected. Use **×** to remove a saved profile.
 
 - Supports IPv4 and IPv6, multiple peers, DNS, MTU, split and default routes, preshared keys and keepalive. Supply an interface address and private key, a public key and allowed IPs for each peer, and at least one endpoint.
 - Only UTF-8 files up to 256 KB are accepted. Shell hooks, SaveConfig and unsupported settings are rejected. Review DNS and routes before connecting.
@@ -90,9 +92,9 @@ Tunrook runs one managed tunnel at a time. System VPN profiles remain independen
 
 Install the Homebrew client with `brew install openconnect`. Choose **+ New VPN**, then match the client in your instructions.
 
-- **FortiClient / FortiGate → SSL VPN** uses the remote gateway and optional custom port, for example `vpn.example.com:10443`.
+- **FortiGate → SSL VPN** uses the remote gateway and optional custom port, for example `vpn.example.com:10443`.
 - For IKEv2 and a pre-shared key, use [IPsec](#ipsec).
-- **Other work VPN** lets you select a [protocol](https://www.infradead.org/openconnect/protocols.html) and enter a gateway such as `vpn.example.com:8443/group`. Give the connection a name or leave it blank to display the address.
+- **Work VPN** lets you select a [protocol](https://www.infradead.org/openconnect/protocols.html) and enter a gateway such as `vpn.example.com:8443/group`. Give the connection a name or leave it blank to display the address.
 
 <img src="images/gateway.png" width="370" alt="Work VPN client selector and remote gateway field">
 
@@ -112,7 +114,7 @@ Profiles store only the address and protocol in `~/Library/Application Support/T
 
 ## System VPN
 
-Expand **macOS VPN** to see system profiles. Tunrook lists existing macOS VPN services, refreshes their status every three seconds, and offers Connect and Disconnect for enabled services in a stable state. Use the gear in the status bar to manage profiles.
+Use the gear icon to see system profiles. Tunrook lists existing macOS VPN services, refreshes their status every three seconds, and offers Connect and Disconnect for enabled services in a stable state. Enable **Show system profiles in menu bar** here to include them in the menu. System profiles stay separate from the Tunrook list and profile count.
 
 Tunrook calls the system utility `/usr/sbin/scutil --nc` with the service UUID. macOS and the installed provider handle authentication and tunneling. Some providers require their own app. A listed profile does not guarantee that the provider accepts start or stop requests. Closing Tunrook leaves these system profiles alone.
 

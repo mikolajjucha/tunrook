@@ -33,11 +33,11 @@ fn check(code: i32) -> Result<(), String> {
     }
 }
 impl Kind {
-    pub fn extension(self) -> &'static str {
-        match self {
-            Self::WireGuard => "conf",
-            Self::OpenVpn => "ovpn",
-            Self::Ipsec => "ipsec",
+    pub fn from_path(path: &Path) -> Result<Self, String> {
+        match path.extension().and_then(|v| v.to_str()) {
+            Some(ext) if ext.eq_ignore_ascii_case("ovpn") => Ok(Self::OpenVpn),
+            Some(ext) if ext.eq_ignore_ascii_case("conf") => Ok(Self::WireGuard),
+            _ => Err("Choose an OpenVPN .ovpn or WireGuard .conf file.".into()),
         }
     }
     pub fn list(self) -> Result<Vec<String>, String> {
@@ -56,11 +56,8 @@ impl Kind {
         Ok(names)
     }
     pub fn import(self, path: &Path) -> Result<String, String> {
-        if !path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case(self.extension()))
-        {
-            return Err(format!("Choose a .{} file.", self.extension()));
+        if Self::from_path(path)? != self {
+            return Err("Profile type does not match the file.".into());
         }
         let name = path
             .file_stem()
@@ -133,6 +130,20 @@ impl Kind {
 mod tests {
     use super::*;
     use base64::prelude::*;
+    #[test]
+    fn detect_import_type() {
+        assert!(matches!(
+            Kind::from_path(Path::new("office.OVPN")),
+            Ok(Kind::OpenVpn)
+        ));
+        assert!(matches!(
+            Kind::from_path(Path::new("home.Conf")),
+            Ok(Kind::WireGuard)
+        ));
+        for file in ["cert.p12", "tls.key", "profile.ovpn.txt", "profile.ipsec"] {
+            assert!(Kind::from_path(Path::new(file)).is_err());
+        }
+    }
     #[test]
     #[ignore = "creates and removes one synthetic Keychain item"]
     fn keychain_round_trip() {
